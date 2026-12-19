@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.services.auth import register_auth
 from app.services.utils import SWEDEN_TZ, utcify
+from datetime import datetime
         
 def register_blueprints(app):
     from app.routes.assignments import assignments_bp
@@ -118,6 +119,11 @@ def create_app():
         template_folder="../templates",
         static_folder="../static"
         )
+    
+    @app.context_processor
+    def inject_now():
+        return {"now": datetime.now()}
+
     configure_app(app)
     db.init_app(app)
     register_auth(app)

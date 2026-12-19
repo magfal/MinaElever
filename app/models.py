@@ -2,8 +2,6 @@ from __future__ import annotations
 import enum
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import JSON, Column, Table, String, Enum, Boolean, Text, ForeignKey, DateTime, UniqueConstraint
-from sqlalchemy.types import TypeDecorator
-from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
 from .services.utils import utc_now, utcify
@@ -48,7 +46,7 @@ class ResponseType(enum.Enum):
     QUESTION = "Fråga"
     ANSWER = "Svar"
     OBSERVATION = "Observation"
-    COMMENT = "Kommentar"           #Notering
+    COMMENT = "Kommentar"
 
 class ResponseStatus(enum.Enum):
     PREPARED = "Skapad"
@@ -72,10 +70,14 @@ class PointType(enum.Enum):
     EARLY_SUBMISSION = "Tidig inlämning"
     WRITTEN_QUESTION = "Skrivit en fråga"
     ANSWERED_QUESTION = "Svarat på en fråga"
-    PRACTICED_FLASHCARD = "Ävat på flashcard"
+    PRACTICED_FLASHCARD = "Övat på flashcard"
     TEACHER_REWARD = "Lärare"
     BADGE_REWARD = "Belöning för badge"
     TEACHER_REVIEW = "Lärarbedömning"
+    USE_CONCEPTS = "Begrepp"
+    DEVELOP = "Utveckla"
+    COMMUNICATION = "Kommunikation"
+    FOCUS = "Fokus"
 
 class PointRuleType(enum.Enum):
     BASE_VALUE = "Grundpoäng"
@@ -276,7 +278,7 @@ class User(Base):
 class Teacher(User):
     __tablename__ = "teachers"
     id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    name: Mapped[str] = mapped_column(String(120))
+    
     # Relationer
     groups: Mapped[list["Group"]] = relationship(secondary=teacher_group_link, back_populates="teachers")
     # Arv

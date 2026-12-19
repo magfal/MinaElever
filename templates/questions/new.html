@@ -92,78 +92,6 @@
                 </div>
             </div>
         </div>
-        <!-- TAGGAR -->
-        <div class="card mb-4">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    Taggar
-                </h5>
-            </div>
-            <div class="card-body">
-                    <div
-                        id="questionTagBadges"
-                        class="question-tag-badges mb-3">
-                        {% if question %}
-                            {% for tag in question.tags %}
-                                <span
-                                    class="badge me-1
-                                    {% if tag.tag_type.name == 'SUBJECT' %}
-                                        text-bg-primary
-                                    {% elif tag.tag_type.name == 'AREA' %}
-                                        text-bg-secondary
-                                    {% elif tag.tag_type.name == 'DECK' %}
-                                        text-bg-info
-                                    {% elif tag.tag_type.name == 'OTHER' %}
-                                        text-bg-dark
-                                    {% else %}
-                                        text-bg-light
-                                    {% endif %}"
-                                    data-tag-id="{{ tag.id }}">
-                                    {{ tag.name }}
-                                    <button
-                                        type="button"
-                                        class="btn-close btn-close-white ms-1 question-tag-remove"
-                                        aria-label="Ta bort taggen {{ tag.name }}"
-                                        data-tag-id="{{ tag.id }}">
-                                    </button>
-                                </span>
-                            {% endfor %}
-                        {% endif %}
-                    </div>
-                <div class="input-group">
-                    <select
-                        id="questionTags"
-                        name="tag_ids"
-                        class="form-select tomselect-filter"
-                        multiple>
-                        {% for tag_type in tag_types %}
-                            <optgroup label="{{ tag_type.value }}">
-                                {% for tag in tags
-                                    if tag.tag_type == tag_type %}
-                                    <option
-                                        value="{{ tag.id }}"
-                                        data-tag-type="{{ tag.tag_type.name }}"
-                                        {% if question
-                                            and tag in question.tags %}
-                                            selected
-                                        {% endif %}>
-                                        {{ tag.name }}
-                                    </option>
-                                {% endfor %}
-                            </optgroup>
-                        {% endfor %}
-                    </select>
-                    <button
-                        type="button"
-                        class="btn btn-outline-secondary"
-                        id="addQuestionTagBtn"
-                        data-url="{{ url_for('tags.create_question_tag_modal') }}"
-                        disabled>
-                        Lägg till
-                    </button>
-                </div>
-            </div>
-        </div>
         <!-- MEDIA -->
         <div class="card mt-4">
             <div class="card-header d-flex align-items-baseline gap-2">
@@ -240,46 +168,401 @@
                 </div>
             </div>
         </div>
+        <!-- TAGGAR -->
         <div class="card mb-4">
-            <div class="card-header d-flex align-items-baseline gap-2">
-                <h5 class="mb-0">Svar</h5>
-                <small class="text-muted">(att ge en fråga ett svar är valfritt, men möjliggör automaträtting) </small>
+            <div class="card-header">
+                <h5 class="mb-0">
+                    Taggar
+                </h5>
             </div>
             <div class="card-body">
+                    <div
+                        id="questionTagBadges"
+                        class="question-tag-badges mb-3">
+                        {% if question %}
+                            {% for tag in question.tags %}
+                                <span
+                                    class="badge me-1
+                                    {% if tag.tag_type.name == 'SUBJECT' %}
+                                        text-bg-primary
+                                    {% elif tag.tag_type.name == 'AREA' %}
+                                        text-bg-secondary
+                                    {% elif tag.tag_type.name == 'DECK' %}
+                                        text-bg-info
+                                    {% elif tag.tag_type.name == 'OTHER' %}
+                                        text-bg-dark
+                                    {% else %}
+                                        text-bg-light
+                                    {% endif %}"
+                                    data-tag-id="{{ tag.id }}">
+                                    {{ tag.name }}
+                                    <button
+                                        type="button"
+                                        class="btn-close btn-close-white ms-1 question-tag-remove"
+                                        aria-label="Ta bort taggen {{ tag.name }}"
+                                        data-tag-id="{{ tag.id }}">
+                                    </button>
+                                </span>
+                            {% endfor %}
+                        {% endif %}
+                    </div>
+                <div class="input-group">
+                    <select
+                        id="questionTags"
+                        name="tag_ids"
+                        class="form-select tomselect-filter"
+                        multiple>
+                        {% for tag_type in tag_types %}
+                            <optgroup label="{{ tag_type.value }}">
+                                {% for tag in tags
+                                    if tag.tag_type == tag_type %}
+                                    <option
+                                        value="{{ tag.id }}"
+                                        data-tag-type="{{ tag.tag_type.name }}"
+                                        {% if question
+                                            and tag in question.tags %}
+                                            selected
+                                        {% endif %}>
+                                        {{ tag.name }}
+                                    </option>
+                                {% endfor %}
+                            </optgroup>
+                        {% endfor %}
+                    </select>
+                    <button
+                        type="button"
+                        class="btn btn-outline-secondary"
+                        id="addQuestionTagBtn"
+                        data-url="{{ url_for('tags.create_question_tag_modal') }}"
+                        disabled>
+                        Lägg till
+                    </button>
+                </div>
+            </div>
+        </div>
+        <!-- SVAR -->
+        <div class="card mb-4"
+            x-data="questionAnswerFields()">
+
+            <div class="card-header d-flex align-items-baseline gap-2">
+                <h5 class="mb-0">Svar</h5>
+                <small class="text-muted">
+                    (att ge en fråga ett svar är valfritt, men möjliggör automaträttning)
+                </small>
+            </div>
+
+            <div class="card-body">
                 <div class="col-12 col-md-4">
-                    <label
-                        for="questionType"
-                        class="form-label">
+                    <label for="questionType" class="form-label">
                         Svarstyp
                     </label>
+
                     <select
                         id="questionType"
                         name="question_type"
                         class="form-select"
+                        x-ref="questionType"
+                        x-model="questionType"
                         required>
+
                         {% for question_type in question_types %}
                             <option
                                 value="{{ question_type.name }}"
-                                {% if question
-                                    and question.question_type == question_type %}
+                                {% if question and question.question_type == question_type %}
                                     selected
                                 {% endif %}>
                                 {{ question_type.value }}
                             </option>
                         {% endfor %}
+
                     </select>
                 </div>
             </div>
+
             <div class="card-body">
                 <p class="text-muted mb-3">
                     Rätt svar är frivilligt. Om facit lämnas tomt
                     kan frågan fortfarande användas, men den
-                    självrättas inte.
+                    kan inte självrättas.
                 </p>
-                <div id="answerFields"></div>
 
+                <div x-cloak>
+
+                    <!-- TEXT -->
+                    <template x-if="questionType === 'TEXT'">
+                        <div>
+                            <label class="form-label">Rätt svar</label>
+
+                            <template x-for="answer in textAnswers" :key="answer.id">
+                                <div class="input-group mb-2">
+                                    <input
+                                        type="text"
+                                        name="correct_answers"
+                                        class="form-control"
+                                        x-model="answer.text"
+                                        placeholder="Rätt svar">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger"
+                                        @click="removeTextAnswer(answer.id)">
+                                        Ta bort
+                                    </button>
+                                </div>
+                            </template>
+
+                            <button
+                                type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                @click="addTextAnswer()">
+                                + Lägg till rätt svar
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- NUMBER -->
+                    <template x-if="questionType === 'NUMBER'">
+                        <div class="row g-3">
+                            <div class="col-12 col-md-6">
+                                <label for="correctNumber" class="form-label">
+                                    Rätt svar
+                                </label>
+                                <input
+                                    id="correctNumber"
+                                    type="number"
+                                    step="any"
+                                    name="correct_number"
+                                    class="form-control"
+                                    x-model="numberAnswer">
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- BOOLEAN -->
+                    <template x-if="questionType === 'BOOLEAN'">
+                        <div>
+                            <label class="form-label">Rätt svar</label>
+
+                            <div class="form-check">
+                                <input
+                                    class="form-check-input"
+                                    type="radio"
+                                    name="correct_boolean"
+                                    id="correctTrue"
+                                    value="true"
+                                    x-model="booleanAnswer">
+
+                                <label class="form-check-label" for="correctTrue">
+                                    Sant
+                                </label>
+                            </div>
+
+                            <div class="form-check">
+                                <input
+                                    class="form-check-input"
+                                    type="radio"
+                                    name="correct_boolean"
+                                    id="correctFalse"
+                                    value="false"
+                                    x-model="booleanAnswer">
+
+                                <label class="form-check-label" for="correctFalse">
+                                    Falskt
+                                </label>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- DATE -->
+                    <template x-if="questionType === 'DATE'">
+                        <div class="col-12 col-md-6">
+                            <label for="correctDate" class="form-label">
+                                Rätt datum
+                            </label>
+                            <input
+                                id="correctDate"
+                                type="date"
+                                name="correct_date"
+                                class="form-control"
+                                x-model="dateAnswer">
+                        </div>
+                    </template>
+
+                    <!-- SLIDER -->
+                    <template x-if="questionType === 'SLIDER'">
+                        <div>
+                            <div class="row g-3 mb-4">
+                                <div class="col-12">
+                                    <h6>Sliderinställningar</h6>
+                                </div>
+
+                                <div class="col-12 col-md-4">
+                                    <label for="sliderMin" class="form-label">
+                                        Minvärde
+                                    </label>
+                                    <input
+                                        id="sliderMin"
+                                        type="number"
+                                        name="slider_min"
+                                        class="form-control"
+                                        x-model="sliderMin">
+                                </div>
+
+                                <div class="col-12 col-md-4">
+                                    <label for="sliderMax" class="form-label">
+                                        Maxvärde
+                                    </label>
+                                    <input
+                                        id="sliderMax"
+                                        type="number"
+                                        name="slider_max"
+                                        class="form-control"
+                                        x-model="sliderMax">
+                                </div>
+
+                                <div class="col-12 col-md-4">
+                                    <label for="sliderStep" class="form-label">
+                                        Steg
+                                    </label>
+                                    <input
+                                        id="sliderStep"
+                                        type="number"
+                                        name="slider_step"
+                                        class="form-control"
+                                        x-model="sliderStep">
+                                </div>
+                            </div>
+
+                            <hr>
+
+                            <div class="row g-3">
+                                <div class="col-12">
+                                    <h6>Facit (valfritt)</h6>
+                                </div>
+
+                                <div class="col-12 col-md-6">
+                                    <label for="correctSliderValue" class="form-label">
+                                        Rätt svar
+                                    </label>
+                                    <input
+                                        id="correctSliderValue"
+                                        type="number"
+                                        step="any"
+                                        name="correct_number"
+                                        class="form-control"
+                                        x-model="sliderAnswer">
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- SINGLE CHOICE -->
+                    <template x-if="questionType === 'SINGLE_CHOICE'">
+                        <div class="mb-3">
+                            <h6 class="mb-1">Svarsalternativ</h6>
+                            <p class="text-muted mb-3">
+                                Lägg till möjliga svar och markera det rätta svaret.
+                            </p>
+
+                            <template
+                                x-for="(choice, index) in choices"
+                                :key="choice.id">
+
+                                <div class="input-group mb-2">
+                                    <div class="input-group-text">
+                                        <input
+                                            type="radio"
+                                            class="form-check-input mt-0"
+                                            name="correct_choice_index"
+                                            :value="String(index)"
+                                            x-model="singleCorrectIndex"
+                                            :aria-label="'Markera ' + choice.text + ' som rätt svar'">
+                                    </div>
+
+                                    <input
+                                        type="text"
+                                        name="choice_options"
+                                        class="form-control"
+                                        x-model="choice.text"
+                                        placeholder="Svarsalternativ">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger"
+                                        @click="removeChoice(choice.id)">
+                                        Ta bort
+                                    </button>
+                                </div>
+                            </template>
+
+                            <button
+                                type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                @click="addChoice()">
+                                + Lägg till svarsalternativ
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- MULTIPLE CHOICE -->
+                    <template x-if="questionType === 'MULTIPLE_CHOICE'">
+                        <div class="mb-3">
+                            <h6 class="mb-1">Flervalsalternativ</h6>
+                            <p class="text-muted mb-3">
+                                Lägg till möjliga svar och markera ett eller flera rätta svar.
+                            </p>
+
+                            <template
+                                x-for="(choice, index) in choices"
+                                :key="choice.id">
+
+                                <div class="input-group mb-2">
+                                    <div class="input-group-text">
+                                        <input
+                                            type="checkbox"
+                                            class="form-check-input mt-0"
+                                            name="correct_choice_indexes"
+                                            :value="String(index)"
+                                            x-model="choice.correct"
+                                            :aria-label="'Markera ' + choice.text + ' som rätt svar'">
+                                    </div>
+
+                                    <input
+                                        type="text"
+                                        name="choice_options"
+                                        class="form-control"
+                                        x-model="choice.text"
+                                        placeholder="Svarsalternativ">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger"
+                                        @click="removeChoice(choice.id)">
+                                        Ta bort
+                                    </button>
+                                </div>
+                            </template>
+
+                            <button
+                                type="button"
+                                class="btn btn-outline-secondary btn-sm"
+                                @click="addChoice()">
+                                + Lägg till svarsalternativ
+                            </button>
+                        </div>
+                    </template>
+
+                    <!-- FILE UPLOAD -->
+                    <template x-if="questionType === 'FILE_UPLOAD'">
+                        <div class="text-muted">
+                            Den här frågetypen har normalt inget
+                            automatiskt rätt svar. Eleven lämnar sitt
+                            svar genom att ladda upp en eller flera filer.
+                        </div>
+                    </template>
+
+                </div>
             </div>
-        </div>
     </form>
 </div>
 <div
@@ -287,7 +570,6 @@
     id="questionTagModal"
     tabindex="-1"
     aria-hidden="true">
-
     <div class="modal-dialog modal-sm">
         <div
             class="modal-content"
@@ -303,6 +585,6 @@
 </script>
 
 <script>
-    const mediaMap = {{ media_map | tojson }};
+    {{ media_map | tojson }};
 </script>
 {% endblock %}

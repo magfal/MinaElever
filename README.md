@@ -1,3 +1,31 @@
+# Mina elever – syfte och funktion
+
+Mina elever är ett pedagogiskt verktyg för lärare att samla in, strukturera och följa upp information om elevers arbete och utveckling. Appen bygger på en relationsdatabas där olika typer av pedagogiska händelser och bidrag kopplas samman.
+
+Två centrala delar i datamodellen är **User** och **Response**.
+
+**User** är den gemensamma basklassen för appens användare, med underklasserna Teacher och Student. Här hanteras bland annat användarnas identitet och inloggning. Användarna organiseras i klasser (Group) och mindre elevgrupper (Team).
+
+**Response** är den centrala modellen för den information som samlas in om eleverna. En Response kan representera flera olika typer av händelser:
+
+- Ett svar som en elev själv lämnar.
+- En observation eller återkoppling från en lärare.
+- Feedback från en annan elev.
+- En fråga från en elev som besvaras av en annan elev.
+
+Varje Response kopplas till en elev genom `student_id` och till den person som har skapat innehållet genom `author_id`. Dessa behöver inte vara samma person. Genom `parent_response_id` kan frågor och svar kopplas samman till en kedja och därmed bilda en dialog.
+
+För att strukturera elevernas arbete används **Question**, **Template** och **Assignment**. Question representerar en fråga eller uppgift som kan skapas av både lärare och elever. Flera frågor kan samlas i en Template. En Assignment är den konkreta tilldelningen av en enskild fråga eller en Template och har en tidsmässig koppling, antingen genom ett bestämt tidsintervall eller genom att vara förberedd inför framtida användning.
+
+Elever ska också kunna ställa frågor till varandra. Dessa frågor kan publiceras öppet eller anonymt och blir automatiskt tillgängliga för övriga elever i gruppen. På så sätt blir appen inte bara ett verktyg för lärarens insamling av information, utan även en plattform för elevinteraktion och kamratåterkoppling.
+
+Varje elev har en egen progressionsvy där olika typer av händelser kan följas över tid. Progressionen kan delas upp i exempelvis genomförda uppgifter, elevens egna frågor och svar på dessa, kamratåterkoppling och lärarobservationer.
+
+Till systemet finns ett poängsystem som kan uppmärksamma och belöna olika former av aktivitet. Poängen fungerar både som motivation och som ett enkelt kvantitativt sätt att synliggöra elevens aktivitet, men ska inte förväxlas med ett direkt mått på elevens kunskaper.
+
+
+_______________________________________________________________________
+
 När appen utvecklas måste sass köras: 
 sass --watch static/scss:static/css --load-path=node_modules/bootstrap/scss --quiet-deps
 

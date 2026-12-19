@@ -1,10 +1,27 @@
 from flask import (Blueprint, abort, flash, g, jsonify, make_response, redirect, render_template, request, url_for)
-from sqlalchemy import select
+from datetime import timedelta
+
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
-from app.models import Response, Student, Group, Team
+from app.models import (
+    Response, Student, Group, Team,
+    PointRule, PointRuleType, PointTransaction, PointType,
+)
 from app.services.auth import (generate_code, logout_everywhere, teacher_required)
 from app.services.htmx import toast
+from app.services.utils import utc_now
+
+# Standardperiod för aktivitetsräknarna. Den ska senare kunna
+# ställas in via spelregelsidan.
+ACTIVITY_COUNT_WINDOW = timedelta(hours=24)
+
+ACTIVITY_POINT_TYPES = {
+    "USE_CONCEPTS": PointType.USE_CONCEPTS,
+    "DEVELOP": PointType.DEVELOP,
+    "COMMUNICATION": PointType.COMMUNICATION,
+    "FOCUS": PointType.FOCUS,
+}
 
 students_bp = Blueprint(
     "students",
@@ -30,6 +47,69 @@ def get_teacher_teams():
         .where(Team.author_id == g.user.id)
         .order_by(Team.name)
     ).all()
+
+def get_activity_xp(point_type):
+    """Hämtar aktuell grundpoäng för en aktivitetsregistrering.
+
+    Om ingen aktiv grundpoängregel finns registreras aktiviteten
+    ändå, men utan XP.
+    """
+    now = utc_now()
+    rule = db.session.scalar(
+        select(PointRule)
+        .where(
+            PointRule.point_type == point_type,
+            PointRule.rule_type == PointRuleType.BASE_VALUE,
+            PointRule.enabled.is_(True),
+            or_(PointRule.start_time.is_(None), PointRule.start_time <= now),
+            or_(PointRule.end_time.is_(None), PointRule.end_time >= now),
+        )
+        .order_by(PointRule.start_time.desc(), PointRule.id.desc())
+        .limit(1)
+    )
+    if rule is None:
+        return 0
+
+    xp = (rule.parameters or {}).get("xp", 0)
+    if type(xp) is not int or xp < 0:
+        return 0
+    return xp
+
+def get_activity_counts(students):
+    """Hämtar antal registreringar per elev och förmåga senaste 24 timmarna.
+
+    Resultatet indexeras som activity_counts[student_id][point_type.name].
+    """
+    student_ids = [student.id for student in students]
+    counts = {
+        student_id: {point_type.name: 0 for point_type in ACTIVITY_POINT_TYPES.values()}
+        for student_id in student_ids
+    }
+    if not student_ids:
+        return counts
+
+    since = utc_now() - ACTIVITY_COUNT_WINDOW
+    rows = db.session.execute(
+        select(
+            PointTransaction.student_id,
+            PointTransaction.point_type,
+            func.count(PointTransaction.id),
+        )
+        .where(
+            PointTransaction.student_id.in_(student_ids),
+            PointTransaction.point_type.in_(list(ACTIVITY_POINT_TYPES.values())),
+            PointTransaction.earned_at >= since,
+        )
+        .group_by(
+            PointTransaction.student_id,
+            PointTransaction.point_type,
+        )
+    ).all()
+
+    for student_id, point_type, count in rows:
+        counts[student_id][point_type.name] = count
+
+    return counts
 
 def get_selected_students(student_ids):
     """Hämtar valda elever som läraren har tillgång till."""
@@ -126,14 +206,19 @@ def manage():
     ).all()
     groups = get_teacher_groups()
     teams = get_teacher_teams()
+    activity_counts = get_activity_counts(students)
     if request.headers.get("HX-Request"):
         return render_template(
             "students/_students_table.html",
-            students=students
+            students=students,
+            activity_counts=activity_counts,
+            activity_count_period="senaste 24 timmarna"
         )
     return render_template(
         "students/manage.html",
         students=students,
+        activity_counts=activity_counts,
+        activity_count_period="senaste 24 timmarna",
         groups=groups,
         teams=teams,
         selected_group_id=group_id,
@@ -416,11 +501,105 @@ def create_admin_response():
     )
 
 # ---------------------------------------------------------
-# Elevens tidslinje
+# Snabbregistrera en förmåga på en elev
+# ---------------------------------------------------------
+@students_bp.post("/<int:student_id>/activity")
+@teacher_required
+def register_student_activity(student_id):
+    point_type_name = request.form.get("point_type", "")
+    point_type = ACTIVITY_POINT_TYPES.get(point_type_name)
+    if point_type is None:
+        abort(400)
+
+    student = db.session.scalar(
+        select(Student)
+        .where(
+            Student.id == student_id,
+            Student.is_active.is_(True),
+            Student.group.has(Group.teachers.any(id=g.user.id)),
+        )
+    )
+    if student is None:
+        abort(404)
+
+    transaction = PointTransaction(
+        student_id=student.id,
+        point_type=point_type,
+        xp=get_activity_xp(point_type),
+    )
+    db.session.add(transaction)
+    db.session.commit()
+
+    # Returnera det nya antalet så att HTMX kan uppdatera enbart
+    # räknaren i den aktuella elevraden.
+    count = db.session.scalar(
+        select(func.count(PointTransaction.id))
+        .where(
+            PointTransaction.student_id == student.id,
+            PointTransaction.point_type == point_type,
+            PointTransaction.earned_at >= utc_now() - ACTIVITY_COUNT_WINDOW,
+        )
+    )
+    response = make_response(str(count or 0))
+    response.headers["Content-Type"] = "text/plain; charset=utf-8"
+    return response
+
+
+# ---------------------------------------------------------
+# Snabbregistrera en förmåga på flera elever
+# ---------------------------------------------------------
+@students_bp.post("/activity")
+@teacher_required
+def register_students_activity():
+    student_ids = request.form.getlist("student_ids")
+    point_type_name = request.form.get("point_type", "")
+    point_type = ACTIVITY_POINT_TYPES.get(point_type_name)
+
+    if point_type is None:
+        abort(400)
+
+    students = get_selected_students(student_ids)
+    if not students:
+        abort(400)
+
+    # Aktiviteter kan bara registreras på aktiva elever.
+    if any(not student.is_active for student in students):
+        abort(400)
+
+    xp = get_activity_xp(point_type)
+    db.session.add_all(
+        PointTransaction(
+            student_id=student.id,
+            point_type=point_type,
+            xp=xp,
+        )
+        for student in students
+    )
+    db.session.commit()
+
+    flash(
+        f"{point_type.value} registrerades för {len(students)} elever.",
+        "success",
+    )
+
+    # Uppdatera sidan så att samtliga aktivitetsräknare räknas om.
+    if request.headers.get("HX-Request"):
+        response = make_response("", 204)
+        response.headers["HX-Refresh"] = "true"
+        return response
+
+    return redirect(url_for("students.manage"))
+
+# ---------------------------------------------------------
+# Elevens progression
 # ---------------------------------------------------------
 @students_bp.get("/timeline/<int:student_id>")
 @teacher_required
 def student_timeline(student_id):
+    """Visar elevens svar, observationer och poänghändelser i tidsordning."""
+    from datetime import datetime, timezone
+    from app.services.utils import utcify
+
     student = db.session.scalar(
         select(Student)
         .where(
@@ -430,13 +609,54 @@ def student_timeline(student_id):
     )
     if student is None:
         abort(404)
+
     responses = db.session.scalars(
         select(Response)
         .where(Response.student_id == student_id)
         .order_by(Response.submitted_at.desc())
     ).all()
+
+    point_transactions = db.session.scalars(
+        select(PointTransaction)
+        .where(PointTransaction.student_id == student_id)
+        .order_by(PointTransaction.earned_at.desc())
+    ).all()
+
+    # Svaren och poänghändelserna ligger i samma tidslinje, men behåller
+    # separata typer så att de kan presenteras på olika sätt i mallen.
+    events = []
+
+    for response in responses:
+        timestamp = utcify(response.submitted_at) or datetime.min.replace(
+            tzinfo=timezone.utc
+        )
+        events.append({
+            "kind": "response",
+            "timestamp": timestamp,
+            "id": response.id,
+            "response": response,
+        })
+
+    for transaction in point_transactions:
+        timestamp = utcify(transaction.earned_at) or datetime.min.replace(
+            tzinfo=timezone.utc
+        )
+        events.append({
+            "kind": "points",
+            "timestamp": timestamp,
+            "id": transaction.id,
+            "transaction": transaction,
+        })
+
+    events.sort(
+        key=lambda event: (event["timestamp"], event["kind"], event["id"]),
+        reverse=True
+    )
+
     return render_template(
-        "students/timeline.html",
+        "student/timeline.html",
         student=student,
-        responses=responses
+        responses=responses,
+        point_transactions=point_transactions,
+        events=events,
     )

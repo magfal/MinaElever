@@ -1,4 +1,4 @@
-<!-- Studenter -->
+<!-- Elevtabell -->
 <div class="sticky-table-container">
     <table class="table table-hover mb-0 sticky-table">
         <thead>
@@ -11,45 +11,81 @@
                         :indeterminate="someVisibleSelected"
                         @change="toggleVisible($event.target.checked)">
                 </th>
-                <th class="sortable i">
-                    Namn
-                    <i class="bi bi-chevron-expand ms-1"></i>
-                </th>
                 <th class="sortable">
-                    Klass
+                    Elev
                     <i class="bi bi-chevron-expand ms-1"></i>
                 </th>
-                <th class="sortable">
-                    Senaste svar
+                <th class="sortable d-none d-md-table-cell">
+                    Aktiv 
                     <i class="bi bi-chevron-expand ms-1"></i>
                 </th>
-                <th class="sortable">
-                    Inlogg
-                    <i class="bi bi-chevron-expand ms-1"></i>
-                </th>
-                <th></th>
+                <th class="d-none d-md-table-cell">Studentvy</th>
+                <th class="d-none d-md-table-cell">Progression</th>
                 <th>
                     <button
                         type="button"
-                        id="createAssignmentFromSelected"
-                        class="btn btn-success btn-sm">
-                        Uppgift
-                    </button>
-                    <button
-                        class="btn btn-success btn-sm"
-                        name="type"
-                        value="observation">
+                        class="btn btn-sm btn-secondary"
+                        title="Skapa observation för markerade elever"
+                        hx-post="{{ url_for('students.create_admin_response') }}"
+                        hx-include=".selection-checkbox:checked"
+                        hx-vals='{"type": "observation"}'
+                        hx-target="body"
+                        hx-swap="innerHTML">
                         Observation
                     </button>
                 </th>
-                <th class="text-end">
+                <th class="text-center">
                     <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        title="Registrera Begrepp för markerade elever"
+                        hx-post="{{ url_for('students.register_students_activity') }}"
+                        hx-include=".selection-checkbox:checked"
+                        hx-vals='{"point_type": "USE_CONCEPTS"}'>
+                        <i class="bi bi-book"></i>
+                    </button>
+                </th>
+                <th class="text-center">
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        title="Registrera Utveckla för markerade elever"
+                        hx-post="{{ url_for('students.register_students_activity') }}"
+                        hx-include=".selection-checkbox:checked"
+                        hx-vals='{"point_type": "DEVELOP"}'>
+                        <i class="bi bi-lightbulb"></i>
+                    </button>
+                </th>
+                <th class="text-center">
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        title="Registrera Kommunikation för markerade elever"
+                        hx-post="{{ url_for('students.register_students_activity') }}"
+                        hx-include=".selection-checkbox:checked"
+                        hx-vals='{"point_type": "COMMUNICATION"}'>
+                        <i class="bi bi-chat-dots"></i>
+                    </button>
+                </th>
+                <th class="text-center">
+                    <button
+                        type="button"
+                        class="btn btn-sm btn-secondary"
+                        title="Registrera Fokus för markerade elever"
+                        hx-post="{{ url_for('students.register_students_activity') }}"
+                        hx-include=".selection-checkbox:checked"
+                        hx-vals='{"point_type": "FOCUS"}'>
+                        <i class="bi bi-bullseye"></i>
+                    </button>
+                </th>
+                <th class="text-end d-none d-md-table-cell">
+                    <button
+                        type="button"
                         class="btn btn-sm btn-primary"
                         hx-get="{{ url_for('students.edit_students_modal') }}"
                         hx-target="#studentModalContent"
                         hx-swap="innerHTML"
                         hx-include=".selection-checkbox:checked"
-                        hx-vals='{"debug": "test"}'
                         data-bs-toggle="modal"
                         data-bs-target="#studentModal">
                         Ändra
@@ -60,55 +96,78 @@
         <tbody>
         {% if students %}
             {% for student in students %}
-                <tr
-                    data-selectable-row
-                    data-search="{{ student.name.lower() }}">
+                <tr data-selectable-row data-search="{{ student.name.lower() }}">
                     <td class="text-center">
                         <input
-                            class="selection-checkbox"
+                            class="selection-checkbox "
                             type="checkbox"
                             name="student_ids"
                             value="{{ student.id }}"
                             :checked="selectedIds.includes('{{ student.id }}')"
                             @change="toggleOne('{{ student.id }}', $event.target.checked)"
-                            {% if student.id in selected_student_ids %}checked{% endif %}>
+                            {% if student.id in selected_student_ids|default([]) %}checked{% endif %}>
                     </td>
-                    <td>{{student.name}}</td>
-                    <td>{{student.group.name}}</td>
-                    <td>
+                    <td>{{ student.name }}</td>
+                    <td class="d-none d-md-table-cell">
                         {% if student.last_response %}
-                            {{student.last_response.strftime("%Y-%m-%d %H:%M")}}
+                            {% set delta = now - student.last_response %}
+                            {% if delta.days < 1 %}
+                                {{ student.last_response.strftime("%H:%M") }}
+                            {% elif delta.days < 365 %}
+                                {{ student.last_response.strftime("%d/%m") }}
+                            {% else %}
+                                Oaktiv
+                            {% endif %}
                         {% else %}
                             Aldrig
                         {% endif %}
                     </td>
-                    <td>{{student.login_code}}</td>
-                    <td>
-                        <a 
-                            href="{{url_for('student.student_view', student_id=student.id)}}"
+                    <td class="d-none d-md-table-cell">
+                        <a
+                            href="{{ url_for('student.student_view', student_id=student.id) }}"
                             class="btn btn-sm btn-outline-success">
-                            Student vy
+                            Studentvy
                         </a>
-                        <a 
-                            href="{{url_for('students.student_timeline', student_id=student.id)}}"
+                    </td>
+                    <td class="d-none d-md-table-cell">
+                        <a
+                            href="{{ url_for('students.student_timeline', student_id=student.id) }}"
                             class="btn btn-sm btn-outline-success">
                             Progression
-                        </a>                           
+                        </a>
                     </td>
                     <td>
                         <a
-                            href="{{ url_for('assignments.new', student_id=student.id) }}"
-                            class="btn btn-sm btn-outline-primary">
-                            Uppgift
-                        </a>
-                        <a
                             href="{{ url_for('responses.add_observation', student_id=student.id) }}"
-                            class="btn btn-sm btn-outline-primary">
-                            Observation
+                            class="btn btn-sm btn-outline-secondary"
+                            title="Observation för {{ student.name }}">
+                            <span class="d-inline">Observation</span>
                         </a>
                     </td>
-                    <td class="text-end">
+                    {% for point_type, icon, label in [
+                        ('USE_CONCEPTS', 'book', 'Begrepp'),
+                        ('DEVELOP', 'lightbulb', 'Utveckla'),
+                        ('COMMUNICATION', 'chat-dots', 'Kommunikation'),
+                        ('FOCUS', 'bullseye', 'Fokus')
+                    ] %}
+                    <td class="text-center">
                         <button
+                            type="button"
+                            class="btn btn-sm btn-outline-secondary"
+                            title="{{ label }} - registrera för {{ student.name }}"
+                            hx-post="{{ url_for('students.register_student_activity', student_id=student.id) }}"
+                            hx-vals='{"point_type": "{{ point_type }}"}'
+                            hx-target="#activity-count-{{ student.id }}-{{ point_type }}"
+                            hx-swap="innerHTML"
+                            hx-trigger="click queue:all">
+                            <i class="bi bi-{{ icon }}"></i>
+                            <span id="activity-count-{{ student.id }}-{{ point_type }}">{{ activity_counts[student.id][point_type] }}</span>
+                        </button>
+                    </td>
+                    {% endfor %}
+                    <td class="text-end d-none d-md-table-cell">
+                        <button
+                            type="button"
                             class="btn btn-sm btn-outline-primary"
                             hx-get="{{ url_for('students.edit_students_modal', student_ids=student.id) }}"
                             hx-target="#studentModalContent"
@@ -122,7 +181,7 @@
             {% endfor %}
         {% else %}
             <tr>
-                <td colspan="8" class="text-center text-muted">
+                <td colspan="11" class="text-center text-muted">
                     Tom tabell.
                 </td>
             </tr>

@@ -256,4 +256,123 @@ document.addEventListener("alpine:init", () => {
         }
     }));
 
+    Alpine.data("questionAnswerFields", () => ({
+        questionType: "",
+
+        textAnswers: [],
+        numberAnswer: "",
+        booleanAnswer: "",
+        dateAnswer: "",
+
+        sliderMin: 0,
+        sliderMax: 100,
+        sliderStep: 1,
+        sliderAnswer: "",
+
+        choices: [],
+        singleCorrectIndex: "",
+
+        nextId: 1,
+
+        init() {
+            // Läs in befintliga frågedata vid redigering.
+            const dataElement = document.getElementById("questionData");
+
+            const data = dataElement
+                ? JSON.parse(dataElement.textContent)
+                : {};
+
+            const expected = data?.expected_answer ?? {};
+
+            // Läs vald frågetyp från select-elementet.
+            this.questionType = this.$refs.questionType.value;
+
+            // TEXT
+            this.textAnswers = (expected.answers ?? []).map(text => ({
+                id: this.nextId++,
+                text
+            }));
+
+            if (!this.textAnswers.length) {
+                this.addTextAnswer();
+            }
+
+            // NUMBER
+            this.numberAnswer = expected.answer ?? "";
+
+            // BOOLEAN
+            if (expected.answer === true) {
+                this.booleanAnswer = "true";
+            } else if (expected.answer === false) {
+                this.booleanAnswer = "false";
+            }
+
+            // DATE
+            this.dateAnswer = expected.answer ?? "";
+
+            // SLIDER
+            this.sliderAnswer = expected.answer ?? "";
+
+            // CHOICES
+            this.choices = (data?.choices ?? []).map(choice => ({
+                id: this.nextId++,
+                text: choice.text,
+                correct: choice.is_correct
+            }));
+
+            if (!this.choices.length) {
+                this.addChoice();
+                this.addChoice();
+            }
+
+            const correctIndex = this.choices.findIndex(
+                choice => choice.correct
+            );
+
+            this.singleCorrectIndex =
+                correctIndex >= 0 ? String(correctIndex) : "";
+        },
+
+        addTextAnswer() {
+            this.textAnswers.push({
+                id: this.nextId++,
+                text: ""
+            });
+        },
+
+        removeTextAnswer(id) {
+            this.textAnswers = this.textAnswers.filter(
+                answer => answer.id !== id
+            );
+        },
+
+        addChoice() {
+            this.choices.push({
+                id: this.nextId++,
+                text: "",
+                correct: false
+            });
+        },
+
+        removeChoice(id) {
+            const removedIndex = this.choices.findIndex(
+                choice => choice.id === id
+            );
+
+            const selectedIndex = Number(this.singleCorrectIndex);
+
+            this.choices = this.choices.filter(
+                choice => choice.id !== id
+            );
+
+            if (this.singleCorrectIndex !== "") {
+                if (selectedIndex === removedIndex) {
+                    this.singleCorrectIndex = "";
+                } else if (selectedIndex > removedIndex) {
+                    this.singleCorrectIndex = String(selectedIndex - 1);
+                }
+            }
+        }
+    }));
+
 });

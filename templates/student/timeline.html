@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+
+{% block title %}Progression – {{ student.name }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+        <div>
+            <div class="text-muted small mb-1">{{ student.group.name }}</div>
+            <h1 class="h3 mb-1">{{ student.name }}</h1>
+            <div class="text-muted">Progression</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a href="{{ url_for('students.manage') }}" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left me-1"></i> Till elever
+            </a>
+            <a href="{{ url_for('responses.add_observation', student_id=student.id) }}" class="btn btn-primary">
+                <i class="bi bi-plus-lg me-1"></i> Observation
+            </a>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="small text-muted">Händelser</div>
+                    <div class="fs-4 fw-semibold">{{ events|length }}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="small text-muted">Svar och observationer</div>
+                    <div class="fs-4 fw-semibold">{{ responses|length }}</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4">
+            <div class="card h-100">
+                <div class="card-body">
+                    <div class="small text-muted">Poänghändelser</div>
+                    <div class="fs-4 fw-semibold">{{ point_transactions|length }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h5 mb-0">Historik</h2>
+        <span class="small text-muted">Senaste först</span>
+    </div>
+
+    {% for event in events %}
+        {% if event.kind == "response" %}
+            {% set response = event.response %}
+            <article class="card mb-3">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start gap-3 mb-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="rounded-circle bg-primary-subtle text-primary d-inline-flex align-items-center justify-content-center" style="width: 2.25rem; height: 2.25rem;">
+                                <i class="bi bi-chat-left-text"></i>
+                            </span>
+                            <div>
+                                <div class="fw-semibold">
+                                    {% if response.response_type %}
+                                        {{ response.response_type.value }}
+                                    {% else %}
+                                        Händelse
+                                    {% endif %}
+                                </div>
+                                <div class="small text-muted">
+                                    {% if response.submitted_at %}
+                                        {{ response.submitted_at.strftime("%Y-%m-%d %H:%M") }}
+                                    {% else %}
+                                        Okänt datum
+                                    {% endif %}
+                                    {% if response.source %} · {{ response.source.value }}{% endif %}
+                                </div>
+                            </div>
+                        </div>
+                        {% if response.is_private %}
+                            <span class="badge text-bg-warning"><i class="bi bi-lock me-1"></i>Privat</span>
+                        {% else %}
+                            <span class="badge text-bg-light border">Synlig för eleven</span>
+                        {% endif %}
+                    </div>
+
+                    {% if response.question %}
+                        <div class="fw-medium mb-2">{{ response.question.text }}</div>
+                    {% elif response.assignment %}
+                        <div class="fw-medium mb-2">{{ response.assignment.title }}</div>
+                    {% endif %}
+
+                    {% if response.answer %}
+                        {% if response.answer is mapping %}
+                            {% if response.answer.get('text') %}
+                                <div class="text-break">{{ response.answer.get('text') }}</div>
+                            {% else %}
+                                <pre class="small bg-light rounded p-2 mb-0 text-wrap">{{ response.answer | tojson(indent=2) }}</pre>
+                            {% endif %}
+                        {% else %}
+                            <div class="text-break">{{ response.answer }}</div>
+                        {% endif %}
+                    {% endif %}
+
+                    {% if response.media %}
+                        <div class="small text-muted mt-3">
+                            <i class="bi bi-paperclip me-1"></i>
+                            {{ response.media|length }} bifogad(e) fil(er)
+                        </div>
+                    {% endif %}
+                </div>
+            </article>
+        {% elif event.kind == "points" %}
+            {% set transaction = event.transaction %}
+            <article class="card mb-3">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start gap-3">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="rounded-circle bg-success-subtle text-success d-inline-flex align-items-center justify-content-center" style="width: 2.25rem; height: 2.25rem;">
+                                <i class="bi bi-star"></i>
+                            </span>
+                            <div>
+                                <div class="fw-semibold">
+                                    {% if transaction.point_type %}
+                                        {{ transaction.point_type.value }}
+                                    {% else %}
+                                        Poänghändelse
+                                    {% endif %}
+                                </div>
+                                <div class="small text-muted">
+                                    {{ transaction.earned_at.strftime("%Y-%m-%d %H:%M") if transaction.earned_at else "Okänt datum" }}
+                                </div>
+                                {% if transaction.comment %}
+                                    <div class="mt-2 text-break">{{ transaction.comment }}</div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        <div class="text-nowrap fw-semibold text-success">
+                            +{{ transaction.xp }} XP
+                        </div>
+                    </div>
+                </div>
+            </article>
+        {% endif %}
+    {% else %}
+        <div class="card">
+            <div class="card-body text-center py-5">
+                <i class="bi bi-clock-history fs-2 text-muted"></i>
+                <p class="mb-0 mt-2 text-muted">Det finns ännu inga registrerade händelser.</p>
+            </div>
+        </div>
+    {% endfor %}
+</div>
+{% endblock %}
