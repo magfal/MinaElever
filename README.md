@@ -11,7 +11,7 @@ Två centrala delar i datamodellen är **User** och **Response**.
 - Ett svar som en elev själv lämnar.
 - En observation eller återkoppling från en lärare.
 - Feedback från en annan elev.
-- En fråga från en elev som besvaras av en annan elev.
+- Svar på en fråga som eleven ställt, svaret kan komma från en lärare eller en annan elev.
 
 Varje Response kopplas till en elev genom `student_id` och till den person som har skapat innehållet genom `author_id`. Dessa behöver inte vara samma person. Genom `parent_response_id` kan frågor och svar kopplas samman till en kedja och därmed bilda en dialog.
 

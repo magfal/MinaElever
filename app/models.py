@@ -1,7 +1,7 @@
 from __future__ import annotations
 import enum
 from datetime import datetime, timezone, timedelta
-from sqlalchemy import JSON, Column, Table, String, Enum, Boolean, Text, ForeignKey, DateTime, UniqueConstraint
+from sqlalchemy import JSON, Column, Table, String, Enum, Boolean, Text, ForeignKey, DateTime, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
 from .services.utils import utc_now, utcify
@@ -33,36 +33,30 @@ class MediaType(enum.Enum):
     DOCUMENT = "Dokument"
 
 class AssignmentType(enum.Enum):
-    TASK = "Uppgift" 
-    TEST = "Test"    
-    DIAGNOSTIC = "Diagnos"
-    FLASHCARD = "Flashcard"
-    REFLECTION = "Reflexion"
-    INQUIRY = "Undersökande fråga"
+    SUBMISSION = "Inlämning"
+    PRACTICE = "Övning"
+
+class AssignmentStatus(enum.Enum):
+    DRAFT = "Utkast"
+    SCHEDULED = "Planerad"
+    OPEN = "Öppen"
+    CLOSED = "Stängd"
+    ARCHIVED = "Arkiverad"
 
 class ResponseType(enum.Enum):
     ASSIGNMENT = "Uppgift"
+    PRACTICE = "Övning"
     ASSESSMENT = "Bedömning"
-    QUESTION = "Fråga"
-    ANSWER = "Svar"
-    OBSERVATION = "Observation"
-    COMMENT = "Kommentar"
+    QUESTION = "Fråga"              # Fråga från elev till lärare eller kamrat
+    ANSWER = "Svar"                 # Svar från lärare eller kamrat till elev
+    OBSERVATION = "Observation"     # Observation från lärare eller kamrat till elev
 
 class ResponseStatus(enum.Enum):
     PREPARED = "Skapad"
-    OPEN = "Öppnad"
     SAVED = "Sparad"
     SUBMITTED = "Inlämnad"
-    CLOSED = "Stängd"
-    REVIEW_IN_PROCESS = "Granskning pågår"
     ASSESSED = "Bedömd"
     FINALIZED = "Slutförd"
-    
-class ResponseSource(enum.Enum):
-    ASSIGNMENT = "Automatiskt via uppgift"
-    TEACHER = "Lärare"
-    STUDENT = "Elev"
-    PEER = "Kamrat"
 
 class PointType(enum.Enum):
     CORRECT_ANSWER = "Rätt svar"
@@ -70,7 +64,7 @@ class PointType(enum.Enum):
     EARLY_SUBMISSION = "Tidig inlämning"
     WRITTEN_QUESTION = "Skrivit en fråga"
     ANSWERED_QUESTION = "Svarat på en fråga"
-    PRACTICED_FLASHCARD = "Övat på flashcard"
+    PRACTICE_COMPLETED = "Övat på flashcard"
     TEACHER_REWARD = "Lärare"
     BADGE_REWARD = "Belöning för badge"
     TEACHER_REVIEW = "Lärarbedömning"
@@ -93,19 +87,11 @@ class PointLimitPeriod(enum.Enum):
 # -------------------------------------------------
 # ASSOCIATION + JOINT ENTITY TABLES 
 # -------------------------------------------------
-
-question_tag_link = Table(
-    "question_tag_link",
+teacher_group_link = Table(
+    "teacher_group_link",
     Base.metadata,
-    Column("question_id", ForeignKey("questions.id"), primary_key=True),
-    Column("tag_id", ForeignKey("tags.id"), primary_key=True),
-)
-
-media_tag_link = Table(
-    "media_tag_link",
-    Base.metadata,
-    Column("media_id", ForeignKey("media.id"), primary_key=True),
-    Column("tag_id", ForeignKey("tags.id"), primary_key=True),
+    Column("group_id", ForeignKey("groups.id"), primary_key=True),
+    Column("teacher_id", ForeignKey("teachers.id"), primary_key=True),
 )
 
 student_team_link = Table(
@@ -115,11 +101,25 @@ student_team_link = Table(
     Column("student_id", ForeignKey("students.id"), primary_key=True),
 )
 
-teacher_group_link = Table(
-    "teacher_group_link",
+tag_question_link = Table(
+    "tag_question_link",
     Base.metadata,
-    Column("group_id", ForeignKey("groups.id"), primary_key=True),
-    Column("teacher_id", ForeignKey("teachers.id"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id"), primary_key=True),
+    Column("question_id", ForeignKey("questions.id"), primary_key=True),
+)
+
+tag_template_link = Table(
+    "tag_template_link",
+    Base.metadata,
+    Column("tag_id", ForeignKey("tags.id"), primary_key=True),
+    Column("template_id", ForeignKey("templates.id"), primary_key=True),
+)
+
+tag_media_link = Table(
+    "tag_media_link",
+    Base.metadata,
+    Column("tag_id", ForeignKey("tags.id"), primary_key=True),
+    Column("media_id", ForeignKey("media.id"), primary_key=True),
 )
 
 question_media_link = Table(
@@ -136,13 +136,6 @@ response_media_link = Table(
     Column("media_id", ForeignKey("media.id"), primary_key=True),
 )
 
-student_badge_link = Table(
-    "student_badge_link",
-    Base.metadata,
-    Column("student_id", ForeignKey("students.id"), primary_key=True),
-    Column("badge_id", ForeignKey("badges.id"), primary_key=True),
-)
-
 class QuestionTemplateLink(Base):
     __tablename__ = "question_template_link"
     template_id: Mapped[int] = mapped_column(ForeignKey("templates.id"), primary_key=True)
@@ -154,6 +147,15 @@ class QuestionTemplateLink(Base):
     template: Mapped["Template"] = relationship(back_populates="question_links")
     question: Mapped["Question"] = relationship(back_populates="template_links")
 
+class ResponseRecipient(Base):
+    __tablename__ = "response_recipients"
+    response_id: Mapped[int] = mapped_column(ForeignKey("responses.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Relationer
+    response: Mapped["Response"] = relationship(back_populates="recipients")
+    user: Mapped["User"] = relationship(back_populates="received_responses")
+
 # ------------------------------------------------------
 # CORE TABLES (QUESTION, TEMPLATE, ASSIGNMENT, RESPONSE
 # ------------------------------------------------------
@@ -162,6 +164,7 @@ class Question(Base):
     __tablename__ = 'questions'
     id: Mapped[int] = mapped_column(primary_key=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    is_anonymous: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     text: Mapped[str] = mapped_column(Text)
     question_type: Mapped[QuestionType] = mapped_column(Enum(QuestionType), default=QuestionType.TEXT, nullable=False)
     expected_answer: Mapped[dict|None] = mapped_column(JSON)
@@ -170,8 +173,9 @@ class Question(Base):
     author: Mapped[User] = relationship(back_populates="questions_created", foreign_keys=[author_id])
     choices: Mapped[list["Choice"]] = relationship(back_populates="question", cascade="all, delete-orphan")
     template_links: Mapped[list["QuestionTemplateLink"]] = relationship(back_populates="question", cascade="all, delete-orphan")
+    assignments: Mapped[list["Assignment"]] = relationship(back_populates="question")
     responses: Mapped[list["Response"]] = relationship(back_populates="question")
-    tags: Mapped[list[Tag]] = relationship(secondary=question_tag_link, back_populates="questions")
+    tags: Mapped[list[Tag]] = relationship(secondary=tag_question_link, back_populates="questions")
     media: Mapped[list[Media]] = relationship(secondary=question_media_link, back_populates="questions")
 
 class Template(Base):
@@ -185,22 +189,31 @@ class Template(Base):
     author: Mapped[User] = relationship(back_populates="templates_created", foreign_keys=[author_id])
     question_links: Mapped[list["QuestionTemplateLink"]] = relationship(back_populates="template", cascade="all, delete-orphan")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="template")
+    tags: Mapped[list["Tag"]] = relationship(secondary=tag_template_link, back_populates="templates")
 
 class Assignment(Base):
     __tablename__ = "assignments"
     id: Mapped[int] = mapped_column(primary_key=True)
-    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
-    template_id: Mapped[int] = mapped_column(ForeignKey("templates.id"), index=True)
-    assignment_type: Mapped[AssignmentType] = mapped_column(Enum(AssignmentType),  default=AssignmentType.TASK, nullable=False)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), nullable=True)
+    template_id: Mapped[int | None] = mapped_column(ForeignKey("templates.id"), nullable=True)
+    type: Mapped[AssignmentType] = mapped_column(Enum(AssignmentType),  default=AssignmentType.SUBMISSION, nullable=False)
+    status: Mapped[AssignmentStatus] = mapped_column(Enum(AssignmentStatus), default=AssignmentStatus.DRAFT, nullable=False)
     label: Mapped[str | None] = mapped_column(String(20))
     start_time: Mapped[datetime|None] = mapped_column(DateTime(timezone=True))
     end_time: Mapped[datetime|None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     # Relationer
     author: Mapped[User] = relationship(back_populates="assignments_created", foreign_keys=[author_id])
-    template: Mapped["Template"] = relationship(back_populates="assignments")
+    question: Mapped["Question | None"] = relationship(back_populates="assignments")
+    template: Mapped["Template | None"] = relationship(back_populates="assignments")
     point_transactions: Mapped[list["PointTransaction"]] = relationship(back_populates="assignment", cascade="all, delete-orphan")
     responses: Mapped[list["Response"]] = relationship(back_populates="assignment", cascade="all, delete-orphan")
+    # Constraint
+    __table_args__ = (CheckConstraint(
+            "(question_id IS NOT NULL AND template_id IS NULL) OR "
+            "(question_id IS NULL AND template_id IS NOT NULL)",
+            name="ck_assignment_question_or_template"),)
 
 class Response(Base):
     __tablename__ = "responses"
@@ -208,12 +221,12 @@ class Response(Base):
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), nullable=False, index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"), nullable=True)
-    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id"), nullable=True)
-    parent_response_id: Mapped[int|None] = mapped_column(ForeignKey("responses.id"),nullable=True)
-    response_type: Mapped[ResponseType] = mapped_column(Enum(ResponseType), nullable=False)
-    source: Mapped[ResponseSource] = mapped_column(Enum(ResponseSource), nullable=False)
+    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True)
+    parent_response_id: Mapped[int | None] = mapped_column(ForeignKey("responses.id"), nullable=True)
+    type: Mapped[ResponseType] = mapped_column(Enum(ResponseType), nullable=False)
     status: Mapped[ResponseStatus] = mapped_column(Enum(ResponseStatus), default=ResponseStatus.PREPARED, nullable=False)
     answer:Mapped[dict|None] = mapped_column(JSON)
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_private: Mapped[bool] = mapped_column(default=False)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=True)
     ip_address: Mapped[str|None] = mapped_column(String(100))
@@ -227,6 +240,7 @@ class Response(Base):
     point_transactions: Mapped[list[PointTransaction]] = relationship(back_populates="response",cascade="all, delete-orphan")
     parent: Mapped[Response|None] = relationship("Response", remote_side="Response.id", back_populates="children")
     children: Mapped[list[Response]] = relationship("Response", back_populates="parent")
+    recipients: Mapped[list["ResponseRecipient"]] = relationship(back_populates="response", cascade="all, delete-orphan")
 
 # -------------------------------------------------
 # INDIVIDS
@@ -270,15 +284,13 @@ class User(Base):
     templates_created: Mapped[list[Template]] = relationship(back_populates="author", foreign_keys="Template.author_id")
     assignments_created: Mapped[list[Assignment]] = relationship(back_populates="author", foreign_keys="Assignment.author_id")
     responses_created: Mapped[list[Response]] = relationship(back_populates="author", foreign_keys="Response.author_id")
+    received_responses: Mapped[list["ResponseRecipient"]] = relationship(back_populates="user")
     # Arv
-    __mapper_args__ = {
-        "polymorphic_identity": "user",
-        "polymorphic_on": type}
+    __mapper_args__ = {"polymorphic_identity": "user", "polymorphic_on": type}
 
 class Teacher(User):
     __tablename__ = "teachers"
     id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    
     # Relationer
     groups: Mapped[list["Group"]] = relationship(secondary=teacher_group_link, back_populates="teachers")
     # Arv
@@ -299,51 +311,24 @@ class Student(User):
     # Arv
     __mapper_args__ = {"polymorphic_identity": "student"}
     __table_args__ = (UniqueConstraint("group_id", "name"),)
-
-    @property
-    def active_assignments(self):
-        now = utc_now()
-        return [
-            assignment
-            for assignment in self.assignments
-            if (
-                assignment.start_time is not None
-                and utcify(assignment.start_time) <= now
-                and (
-                    assignment.end_time is None
-                    or utcify(assignment.end_time) >= now
-                )
-            )
-        ]
     
     @property
     def total_xp(self):
         return sum(p.xp for p in self.point_transactions)
 
-    @property
-    def xp_last_week(self):
-        limit = datetime.now(timezone.utc)-timedelta(days=7)
-        return sum(p.xp for p in self.point_transactions if p.earned_at >= limit)
-
-    @property
-    def last_response(self):
-        if not self.responses:
-            return None
-        return max(r.submitted_at for r in self.responses)
-
 # -------------------------------------------------
 # GAMIFICATION TABLES
 # -------------------------------------------------
-class PointRule(Base):
-    __tablename__ = "point_rules"
+class PointSetting(Base):
+    __tablename__ = "point_settings"
     id: Mapped[int] = mapped_column(primary_key=True)
-    point_type: Mapped[PointType | None] = mapped_column(Enum(PointType))
-    rule_type: Mapped[PointRuleType] = mapped_column(Enum(PointRuleType), nullable=False)
-    parameters: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
-    start_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    end_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    enabled: Mapped[bool] = mapped_column(default=True, nullable=False)
-    comment: Mapped[str | None] = mapped_column(Text)
+    point_type: Mapped[PointType] = mapped_column(Enum(PointType), unique=True, nullable=False)
+    xp: Mapped[int] = mapped_column(default=0, nullable=False)
+    streak_max_gap_days: Mapped[int | None]
+    badge_first_threshold: Mapped[int | None]
+    badge_growth_factor: Mapped[float | None]
+    # Relationer
+    badge: Mapped["Badge"] = relationship(back_populates="point_setting", uselist=False)
 
 class PointTransaction(Base):
     __tablename__ = "point_transactions"
@@ -363,12 +348,17 @@ class PointTransaction(Base):
 class Badge(Base):
     __tablename__ = "badges"
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True)
-    description: Mapped[str|None] = mapped_column(Text)
+    point_setting_id: Mapped[int] = mapped_column(ForeignKey("point_settings.id"), unique=True, nullable=False)
     icon: Mapped[str|None] = mapped_column(String(100))
-    levels: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
-    #Relationer
-    students: Mapped[list["Student"]] = relationship(secondary=student_badge_link, back_populates="badges")
+    # Relationer
+    point_setting: Mapped["PointSetting"] = relationship(back_populates="badge")
+
+class StudentBadge(Base):
+    __tablename__ = "student_badges"
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), primary_key=True)
+    badge_id: Mapped[int] = mapped_column(ForeignKey("badges.id"), primary_key=True)
+    level: Mapped[int] = mapped_column(default=0)
+    awarded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 # -------------------------------------------------
 # OTHER TABLES
@@ -380,10 +370,11 @@ class Tag(Base):
     name: Mapped[str] = mapped_column(String(50), unique=True)
     tag_type: Mapped[TagType] = mapped_column(Enum(TagType), nullable=False)
     # Relationer
-    questions: Mapped[list["Question"]] = relationship(secondary=question_tag_link, back_populates="tags")
-    media: Mapped[list["Media"]] = relationship(secondary=media_tag_link, back_populates="tags")
+    questions: Mapped[list["Question"]] = relationship(secondary=tag_question_link, back_populates="tags")
+    media: Mapped[list["Media"]] = relationship(secondary=tag_media_link, back_populates="tags")
+    templates: Mapped[list["Template"]] = relationship(secondary=tag_template_link, back_populates="tags")
 
-class Choice(Base): 
+class Choice(Base):
     __tablename__ = 'choices'
     id: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[int] = mapped_column(ForeignKey('questions.id'))
@@ -417,4 +408,4 @@ class Media(Base):
     # Relationer
     questions: Mapped[list[Question]] = relationship(secondary=question_media_link, back_populates="media")
     responses: Mapped[list[Response]] = relationship(secondary=response_media_link, back_populates="media")
-    tags: Mapped[list["Tag"]] = relationship(secondary=media_tag_link, back_populates="media")
+    tags: Mapped[list["Tag"]] = relationship(secondary=tag_media_link, back_populates="media")
