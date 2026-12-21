@@ -4,10 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
-from app.models import (
-    Response, Student, Group, Team,
-    PointRule, PointRuleType, PointTransaction, PointType,
-)
+from app.models import (Response, Student, Group, Team, PointSetting, PointTransaction, PointType)
 from app.services.auth import (generate_code, logout_everywhere, teacher_required)
 from app.services.htmx import toast
 from app.services.utils import utc_now
@@ -48,61 +45,50 @@ def get_teacher_teams():
         .order_by(Team.name)
     ).all()
 
-def get_activity_xp(point_type):
-    """Hämtar aktuell grundpoäng för en aktivitetsregistrering.
-
-    Om ingen aktiv grundpoängregel finns registreras aktiviteten
-    ändå, men utan XP.
-    """
-    now = utc_now()
-    rule = db.session.scalar(
-        select(PointRule)
-        .where(
-            PointRule.point_type == point_type,
-            PointRule.rule_type == PointRuleType.BASE_VALUE,
-            PointRule.enabled.is_(True),
-            or_(PointRule.start_time.is_(None), PointRule.start_time <= now),
-            or_(PointRule.end_time.is_(None), PointRule.end_time >= now),
+def get_activity_setting(point_type):
+    """Hämtar inställningarna för en aktivitetsregistrering."""
+    return db.session.scalar(
+        select(PointSetting).where(
+            PointSetting.point_type == point_type
         )
-        .order_by(PointRule.start_time.desc(), PointRule.id.desc())
-        .limit(1)
     )
-    if rule is None:
-        return 0
-
-    xp = (rule.parameters or {}).get("xp", 0)
-    if type(xp) is not int or xp < 0:
-        return 0
-    return xp
 
 def get_activity_counts(students):
     """Hämtar antal registreringar per elev och förmåga senaste 24 timmarna.
-
     Resultatet indexeras som activity_counts[student_id][point_type.name].
     """
     student_ids = [student.id for student in students]
     counts = {
-        student_id: {point_type.name: 0 for point_type in ACTIVITY_POINT_TYPES.values()}
+        student_id: {
+            point_type.name: 0
+            for point_type in ACTIVITY_POINT_TYPES.values()
+        }
         for student_id in student_ids
     }
+
     if not student_ids:
         return counts
 
     since = utc_now() - ACTIVITY_COUNT_WINDOW
+
     rows = db.session.execute(
         select(
             PointTransaction.student_id,
-            PointTransaction.point_type,
+            PointSetting.point_type,
             func.count(PointTransaction.id),
+        )
+        .join(
+            PointSetting,
+            PointTransaction.point_setting_id == PointSetting.id,
         )
         .where(
             PointTransaction.student_id.in_(student_ids),
-            PointTransaction.point_type.in_(list(ACTIVITY_POINT_TYPES.values())),
+            PointSetting.point_type.in_(list(ACTIVITY_POINT_TYPES.values())),
             PointTransaction.earned_at >= since,
         )
         .group_by(
             PointTransaction.student_id,
-            PointTransaction.point_type,
+            PointSetting.point_type,
         )
     ).all()
 
@@ -489,7 +475,7 @@ def edit_students_modal():
 @teacher_required
 def create_admin_response():
     student_ids = request.form.getlist("student_ids")
-    response_type = request.form.get("type")
+    type = request.form.get("type")
     if not student_ids:
         flash("Du måste välja minst en elev", "warning")
         return redirect(url_for("students.manage"))
@@ -497,7 +483,7 @@ def create_admin_response():
     return render_template(
         "admin/create_response.html",
         students=students,
-        response_type=response_type
+        type=type
     )
 
 # ---------------------------------------------------------
@@ -508,6 +494,7 @@ def create_admin_response():
 def register_student_activity(student_id):
     point_type_name = request.form.get("point_type", "")
     point_type = ACTIVITY_POINT_TYPES.get(point_type_name)
+
     if point_type is None:
         abort(400)
 
@@ -519,31 +506,37 @@ def register_student_activity(student_id):
             Student.group.has(Group.teachers.any(id=g.user.id)),
         )
     )
+
     if student is None:
         abort(404)
 
+    point_setting = get_activity_setting(point_type)
+
+    if point_setting is None:
+        abort(500, description="PointSetting saknas för aktuell förmåga.")
+
     transaction = PointTransaction(
         student_id=student.id,
-        point_type=point_type,
-        xp=get_activity_xp(point_type),
+        point_setting=point_setting,
+        xp=point_setting.xp,
     )
+
     db.session.add(transaction)
     db.session.commit()
 
-    # Returnera det nya antalet så att HTMX kan uppdatera enbart
-    # räknaren i den aktuella elevraden.
     count = db.session.scalar(
         select(func.count(PointTransaction.id))
+        .join(PointSetting)
         .where(
             PointTransaction.student_id == student.id,
-            PointTransaction.point_type == point_type,
+            PointSetting.point_type == point_type,
             PointTransaction.earned_at >= utc_now() - ACTIVITY_COUNT_WINDOW,
         )
     )
+
     response = make_response(str(count or 0))
     response.headers["Content-Type"] = "text/plain; charset=utf-8"
     return response
-
 
 # ---------------------------------------------------------
 # Snabbregistrera en förmåga på flera elever
@@ -559,22 +552,27 @@ def register_students_activity():
         abort(400)
 
     students = get_selected_students(student_ids)
+
     if not students:
         abort(400)
 
-    # Aktiviteter kan bara registreras på aktiva elever.
     if any(not student.is_active for student in students):
         abort(400)
 
-    xp = get_activity_xp(point_type)
+    point_setting = get_activity_setting(point_type)
+
+    if point_setting is None:
+        abort(500, description="PointSetting saknas för aktuell förmåga.")
+
     db.session.add_all(
         PointTransaction(
             student_id=student.id,
-            point_type=point_type,
-            xp=xp,
+            point_setting=point_setting,
+            xp=point_setting.xp,
         )
         for student in students
     )
+
     db.session.commit()
 
     flash(
@@ -582,7 +580,6 @@ def register_students_activity():
         "success",
     )
 
-    # Uppdatera sidan så att samtliga aktivitetsräknare räknas om.
     if request.headers.get("HX-Request"):
         response = make_response("", 204)
         response.headers["HX-Refresh"] = "true"

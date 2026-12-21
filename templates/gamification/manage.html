@@ -1,0 +1,152 @@
+
+{% extends "base.html" %}
+
+{% block title %}Spelregler - Spåren{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-3 py-3">
+
+    <!-- SIDHUVUD -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="mb-1">Spelregler</h2>
+            <p class="text-muted mb-0">
+                Hantera poäng, streaks och badges.
+            </p>
+        </div>
+
+        <button
+            type="submit"
+            form="gameRulesForm"
+            class="btn btn-primary">
+            Spara ändringar
+        </button>
+    </div>
+
+    <!-- SPELREGLER -->
+    <form
+        id="gameRulesForm"
+        method="post"
+        action="{{ url_for('gamification.manage_rules') }}">
+
+        <div class="card">
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+
+                        <thead>
+                            <tr>
+                                <th>Aktivitet</th>
+                                <th style="min-width: 110px;">XP</th>
+                                <th style="min-width: 140px;">
+                                    Streak (dagar)
+                                </th>
+                                <th style="min-width: 110px;">
+                                    Badge
+                                </th>
+                                <th style="min-width: 140px;">
+                                    Första nivån
+                                </th>
+                                <th style="min-width: 140px;">
+                                    Tillväxtfaktor
+                                </th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            {% for setting in settings %}
+                            <tr>
+                                <td class="fw-medium">
+                                    {{ setting.point_type.value }}
+                                    <input
+                                        type="hidden"
+                                        name="setting_ids"
+                                        value="{{ setting.id }}">
+                                </td>
+
+                                <!-- Grundpoäng -->
+                                <td>
+                                    <input
+                                        type="number"
+                                        class="form-control form-control-sm"
+                                        name="xp_{{ setting.id }}"
+                                        value="{{ setting.xp }}"
+                                        min="0"
+                                        step="1">
+                                </td>
+
+                                <!-- Streak -->
+                                <td>
+                                    <input
+                                        type="number"
+                                        class="form-control form-control-sm"
+                                        name="streak_{{ setting.id }}"
+                                        value="{{ setting.streak_max_gap_days if setting.streak_max_gap_days is not none else '' }}"
+                                        min="1"
+                                        step="1"
+                                        placeholder="Av">
+                                </td>
+
+                                <!-- Badge -->
+                                <td>
+                                    <input
+                                        type="text"
+                                        class="form-control form-control-sm text-center"
+                                        name="badge_icon_{{ setting.id }}"
+                                        value="{{ setting.badge.icon or '' }}"
+                                        maxlength="100"
+                                        placeholder="Ikon">
+                                </td>
+
+                                <!-- Första badge-nivån -->
+                                <td>
+                                    <input
+                                        type="number"
+                                        class="form-control form-control-sm"
+                                        name="badge_first_{{ setting.id }}"
+                                        value="{{ setting.badge_first_threshold if setting.badge_first_threshold is not none else '' }}"
+                                        min="1"
+                                        step="1"
+                                        placeholder="Av">
+                                </td>
+
+                                <!-- Tillväxtfaktor -->
+                                <td>
+                                    <input
+                                        type="number"
+                                        class="form-control form-control-sm"
+                                        name="badge_growth_{{ setting.id }}"
+                                        value="{{ setting.badge_growth_factor if setting.badge_growth_factor is not none else '' }}"
+                                        min="1"
+                                        step="0.1"
+                                        placeholder="Av">
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+
+                    </table>
+                </div>
+            </div>
+        </div>
+    </form>
+
+    <div class="text-muted small mt-3">
+        <p class="mb-1">
+            <strong>Streak:</strong>
+            Antal dagar som får passera mellan två kvalificerande aktiviteter.
+            Lämna tomt för att stänga av streak.
+        </p>
+        <p class="mb-1">
+            <strong>Första nivån:</strong>
+            Antal aktiviteter som krävs för att nå badge-nivå 1.
+        </p>
+        <p class="mb-0">
+            <strong>Tillväxtfaktor:</strong>
+            Multiplikator för tröskeln till efterföljande badge-nivåer.
+            Lämna tomt för att stänga av badges.
+        </p>
+    </div>
+
+</div>
+{% endblock %}

@@ -580,11 +580,11 @@
 {% endblock %}
 
 {% block scripts %}
-<script id="questionData" type="application/json">
-    {{ question_data | tojson }}
+<script>
+    window.mediaMap = {{ media_map | tojson }};
 </script>
 
-<script>
-    {{ media_map | tojson }};
+<script id="questionData" type="application/json">
+    {{ question_data | tojson }}
 </script>
 {% endblock %}

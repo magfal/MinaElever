@@ -66,21 +66,19 @@ function initFilterTomSelects(root) {
     getElements(root, ".tomselect-filter").forEach(select => {
         if (select.tomselect) return;
 
+        if (select.id === "mediaTags") return;
+
         const tom = new TomSelect(select, {
             create: false,
             allowEmptyOption: true,
             dropdownParent:
-                ["questionTags", "mediaTags"].includes(select.id)
+                select.id === "questionTags"
                     ? "body"
                     : undefined
         });
 
         if (select.id === "questionTags") {
             initTagSelect(tom, "question");
-        }
-
-        if (select.id === "mediaTags") {
-            initTagSelect(tom, "media");
         }
     });
 }
@@ -271,6 +269,15 @@ function setupMediaEdit() {
     const tagSelect = document.getElementById("mediaTags");
 
     modal.addEventListener("show.bs.modal", event => {
+        if (!tagSelect.tomselect) {
+            const tom = new TomSelect(tagSelect, {
+                create: false,
+                allowEmptyOption: true
+            });
+
+            initTagSelect(tom, "media");
+        }
+
         const button = event.relatedTarget;
         if (!button) return;
 
@@ -284,8 +291,7 @@ function setupMediaEdit() {
         form.action = `/media/${mediaId}/edit`;
         nameInput.value = mediaName || "";
 
-        const tom = tagSelect?.tomselect;
-        if (!tom) return;
+        const tom = tagSelect.tomselect;
 
         tom.clear(true);
         tom.setValue(mediaTags);
@@ -353,11 +359,21 @@ function setupQuestionPreview() {
 // Ersätt bildreferenser
 // ------------------------------------------------------------
 
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[char]);
+}
+
 function replaceMediaReferences(html) {
     return html.replace(
         /\[([^\[\]:]+)(?::(\d+))?\]/g,
         (match, mediaName, size) => {
-            const mediaId = mediaMap[mediaName];
+            const mediaId = window.mediaMap?.[mediaName];
 
             if (!mediaId) return match;
 

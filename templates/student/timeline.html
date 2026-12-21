@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Progression – {{ student.name }}{% endblock %}
+{% block title %}Progression - {{ student.name }}{% endblock %}
 
 {% block content %}
 <div class="container py-4">
@@ -64,8 +64,8 @@
                             </span>
                             <div>
                                 <div class="fw-semibold">
-                                    {% if response.response_type %}
-                                        {{ response.response_type.value }}
+                                    {% if response.type %}
+                                        {{ response.type.value }}
                                     {% else %}
                                         Händelse
                                     {% endif %}

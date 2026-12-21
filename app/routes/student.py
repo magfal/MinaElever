@@ -1,12 +1,4 @@
 from flask import Blueprint
-import os
-import random
-import string
-import hashlib
-import secrets
-from datetime import datetime, timedelta, timezone
-from dotenv import load_dotenv
-from rapidfuzz import fuzz
 from flask import Flask, render_template, request, redirect, session, url_for, flash, jsonify, g, make_response, abort
 from sqlalchemy import select, delete, and_, or_
 from sqlalchemy.exc import IntegrityError
@@ -44,14 +36,14 @@ def get_active_assignments(student_id):
         .join(Response.assignment)
         .where(
             Response.student_id == student_id,
-            Response.response_type == ResponseType.ASSIGNMENT,
+            Response.type == ResponseType.ASSIGNMENT,
             Response.status == ResponseStatus.PREPARED,
             Assignment.start_time.is_not(None),
             Assignment.start_time <= now,
         )
     ).all()
     for response in prepared_responses:
-        response.status = ResponseStatus.OPEN
+        response.status = ResponseStatus.PREPARED
     if prepared_responses:
         db.session.commit()
     # Hämta elevens aktiva assignments.
@@ -64,10 +56,10 @@ def get_active_assignments(student_id):
         )
         .where(
             Response.student_id == student_id,
-            Response.response_type == ResponseType.ASSIGNMENT,
+            Response.type == ResponseType.ASSIGNMENT,
             Response.status.in_(
                 [
-                    ResponseStatus.OPEN,
+                    ResponseStatus.PREPARED,
                     ResponseStatus.SAVED,
                 ]
             ),
@@ -123,12 +115,11 @@ def xp(student_id):
         "student.index")
     )
 
-@student_bp.route("/assignment/<int:assignment_id>")
-def assignment(assignment_id):
-    if not g.student:
-        return redirect("/auth/login")
+@student_bp.route("/assignment/<int:assignment_id>/<int:student_id>")
+def assignment(assignment_id, student_id):
+    student = get_student(student_id)
+    teacher_view = isinstance(g.user, Teacher)
 
-    # Hämta assignmenten
     assignment = db.session.scalar(
         select(Assignment)
         .options(
@@ -142,20 +133,18 @@ def assignment(assignment_id):
     if assignment is None:
         abort(404)
 
-    # Kontrollera att eleven faktiskt har denna assignment.
     student_response = db.session.scalar(
         select(Response)
         .where(
-            Response.student_id == g.student.id,
+            Response.student_id == student.id,
             Response.assignment_id == assignment.id,
-            Response.response_type == ResponseType.ASSIGNMENT,
+            Response.type == ResponseType.ASSIGNMENT,
         )
     )
 
     if student_response is None:
         abort(404)
 
-    # Hämta frågorna i mallens ordning.
     questions = db.session.scalars(
         select(Question)
         .join(
@@ -165,9 +154,6 @@ def assignment(assignment_id):
         .where(
             QuestionTemplateLink.template_id == assignment.template_id
         )
-        .order_by(
-            QuestionTemplateLink.position
-        )
     ).all()
 
     return render_template(
@@ -175,5 +161,6 @@ def assignment(assignment_id):
         assignment=assignment,
         student_response=student_response,
         questions=questions,
-        student=g.student,
+        student=student,
+        teacher_view=teacher_view,
     )

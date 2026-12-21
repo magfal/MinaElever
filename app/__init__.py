@@ -94,6 +94,20 @@ def register_error_handlers(app):
         ), 404
     @app.errorhandler(500)
     def internal_server_error(error):
+        original = getattr(error, "original_exception", None)
+
+        if original:
+            app.logger.error(
+                "Ursprungligt serverfel:",
+                exc_info=(
+                    type(original),
+                    original,
+                    original.__traceback__
+                )
+            )
+        else:
+            app.logger.error("500-fel: %s", error)
+
         return render_template(
             "errors/500.html",
             error=error

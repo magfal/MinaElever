@@ -8,7 +8,7 @@
         {% for assignment in assignments %}
             <div class="col-12 col-md-6 col-xl-4">
                 <a
-                    href="{{ url_for('student.assignment', assignment_id=assignment.id) }}"
+                    href="{{ url_for('student.assignment', assignment_id=assignment.id, student_id=student.id) }}"    
                     class="text-decoration-none text-dark"
                 >
                     <article
@@ -35,7 +35,7 @@
                                     {{ assignment.template.title }}
                                 </h2>
                                 <span class="badge text-bg-success">
-                                    {{ assignment.assignment_type.value }}
+                                    {{ assignment.type.value }}
                                 </span>
                             </div>
                             <!-- Beskrivning -->

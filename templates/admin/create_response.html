@@ -5,7 +5,7 @@
 <div class="container">
 
 <h2>
-{% if response_type=="observation" %}
+{% if type=="observation" %}
 Observation
 {% else %}
 Kommentar
@@ -27,8 +27,8 @@ Kommentar
 <form method="post">
 
 <input type="hidden" 
-name="response_type" 
-value="{{response_type}}">
+name="type" 
+value="{{type}}">
 
 
 {% for student in students %}

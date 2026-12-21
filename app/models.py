@@ -1,10 +1,11 @@
 from __future__ import annotations
 import enum
-from datetime import datetime, timezone, timedelta
+from typing import Any
+from datetime import datetime
 from sqlalchemy import JSON, Column, Table, String, Enum, Boolean, Text, ForeignKey, DateTime, UniqueConstraint, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
-from .services.utils import utc_now, utcify
+from .services.utils import utc_now
 
 # -------------------------------------------------
 # ENUMS
@@ -56,7 +57,6 @@ class ResponseStatus(enum.Enum):
     SAVED = "Sparad"
     SUBMITTED = "Inlämnad"
     ASSESSED = "Bedömd"
-    FINALIZED = "Slutförd"
 
 class PointType(enum.Enum):
     CORRECT_ANSWER = "Rätt svar"
@@ -66,23 +66,11 @@ class PointType(enum.Enum):
     ANSWERED_QUESTION = "Svarat på en fråga"
     PRACTICE_COMPLETED = "Övat på flashcard"
     TEACHER_REWARD = "Lärare"
-    BADGE_REWARD = "Belöning för badge"
     TEACHER_REVIEW = "Lärarbedömning"
     USE_CONCEPTS = "Begrepp"
     DEVELOP = "Utveckla"
     COMMUNICATION = "Kommunikation"
     FOCUS = "Fokus"
-
-class PointRuleType(enum.Enum):
-    BASE_VALUE = "Grundpoäng"
-    LIMIT = "Begränsning"
-    MULTIPLIER = "Multiplikator"
-    PERCENT_BONUS = "Procentuell bonus"
-
-class PointLimitPeriod(enum.Enum):
-    DAY = "day"
-    WEEK = "week"
-    ASSIGNMENT = "assignment"
     
 # -------------------------------------------------
 # ASSOCIATION + JOINT ENTITY TABLES 
@@ -207,8 +195,7 @@ class Assignment(Base):
     author: Mapped[User] = relationship(back_populates="assignments_created", foreign_keys=[author_id])
     question: Mapped["Question | None"] = relationship(back_populates="assignments")
     template: Mapped["Template | None"] = relationship(back_populates="assignments")
-    point_transactions: Mapped[list["PointTransaction"]] = relationship(back_populates="assignment", cascade="all, delete-orphan")
-    responses: Mapped[list["Response"]] = relationship(back_populates="assignment", cascade="all, delete-orphan")
+    responses: Mapped[list["Response"]] = relationship(back_populates="assignment")
     # Constraint
     __table_args__ = (CheckConstraint(
             "(question_id IS NOT NULL AND template_id IS NULL) OR "
@@ -220,25 +207,26 @@ class Response(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), nullable=False, index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
-    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"), nullable=True)
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), nullable=True)
     assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True)
     parent_response_id: Mapped[int | None] = mapped_column(ForeignKey("responses.id"), nullable=True)
     type: Mapped[ResponseType] = mapped_column(Enum(ResponseType), nullable=False)
     status: Mapped[ResponseStatus] = mapped_column(Enum(ResponseStatus), default=ResponseStatus.PREPARED, nullable=False)
-    answer:Mapped[dict|None] = mapped_column(JSON)
+    answer: Mapped[Any | None] = mapped_column(JSON)
+    is_private: Mapped[bool] = mapped_column(default=False,  nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    is_private: Mapped[bool] = mapped_column(default=False)
-    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=True)
-    ip_address: Mapped[str|None] = mapped_column(String(100))
-    device: Mapped[str|None] = mapped_column(String(300))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ip_address: Mapped[str | None] = mapped_column(String(100))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
     # Relationer
     student: Mapped[Student] = relationship(back_populates="responses", foreign_keys=[student_id])
     author: Mapped[User] = relationship(back_populates="responses_created", foreign_keys=[author_id])
-    assignment: Mapped[Assignment] = relationship(back_populates="responses")
-    question: Mapped[Question] = relationship(back_populates="responses")
+    assignment: Mapped[Assignment | None] = relationship(back_populates="responses")
+    question: Mapped[Question | None] = relationship(back_populates="responses")
     media: Mapped[list[Media]] = relationship(secondary=response_media_link, back_populates="responses")
-    point_transactions: Mapped[list[PointTransaction]] = relationship(back_populates="response",cascade="all, delete-orphan")
-    parent: Mapped[Response|None] = relationship("Response", remote_side="Response.id", back_populates="children")
+    point_transactions: Mapped[list["PointTransaction"]] = relationship(back_populates="response")
+    parent: Mapped[Response | None] = relationship("Response", remote_side="Response.id", back_populates="children")
     children: Mapped[list[Response]] = relationship("Response", back_populates="parent")
     recipients: Mapped[list["ResponseRecipient"]] = relationship(back_populates="response", cascade="all, delete-orphan")
 
@@ -277,7 +265,7 @@ class User(Base):
     last_seen: Mapped[datetime|None] = mapped_column(DateTime(timezone=True))
     type: Mapped[str] = mapped_column(String(50), nullable=False)
     # Relationer
-    remember_tokens: Mapped[list[RememberToken]] = relationship(back_populates="user")
+    remember_tokens: Mapped[list[RememberToken]] = relationship(back_populates="user", cascade="all, delete-orphan")
     groups_created: Mapped[list[Group]] = relationship(back_populates="author", foreign_keys="Group.author_id")
     teams_created: Mapped[list[Team]] = relationship(back_populates="author", foreign_keys="Team.author_id")
     questions_created: Mapped[list[Question]] = relationship(back_populates="author", foreign_keys="Question.author_id")
@@ -291,6 +279,7 @@ class User(Base):
 class Teacher(User):
     __tablename__ = "teachers"
     id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     # Relationer
     groups: Mapped[list["Group"]] = relationship(secondary=teacher_group_link, back_populates="teachers")
     # Arv
@@ -307,14 +296,10 @@ class Student(User):
     teams: Mapped[list[Team]] = relationship(secondary=student_team_link, back_populates="students")
     responses: Mapped[list[Response]] = relationship(back_populates="student", foreign_keys="Response.student_id")
     point_transactions: Mapped[list[PointTransaction]] = relationship(back_populates="student",cascade="all, delete-orphan")
-    badges: Mapped[list[Badge]] = relationship(secondary=student_badge_link, back_populates="students", passive_deletes=True)
+    student_badges: Mapped[list["StudentBadge"]] = relationship(back_populates="student", cascade="all, delete-orphan")
     # Arv
     __mapper_args__ = {"polymorphic_identity": "student"}
     __table_args__ = (UniqueConstraint("group_id", "name"),)
-    
-    @property
-    def total_xp(self):
-        return sum(p.xp for p in self.point_transactions)
 
 # -------------------------------------------------
 # GAMIFICATION TABLES
@@ -328,22 +313,44 @@ class PointSetting(Base):
     badge_first_threshold: Mapped[int | None]
     badge_growth_factor: Mapped[float | None]
     # Relationer
-    badge: Mapped["Badge"] = relationship(back_populates="point_setting", uselist=False)
+    point_transactions: Mapped[list["PointTransaction"]] = relationship(back_populates="point_setting")
+    badge: Mapped["Badge | None"] = relationship(back_populates="point_setting", uselist=False, cascade="all, delete-orphan")
+    # Constraints
+    __table_args__ = (
+        CheckConstraint("xp >= 0", name="ck_point_setting_xp"),
+        CheckConstraint(
+            "streak_max_gap_days IS NULL OR streak_max_gap_days > 0",
+            name="ck_point_setting_streak"
+        ),
+        CheckConstraint(
+            "(badge_first_threshold IS NULL AND badge_growth_factor IS NULL) OR "
+            "(badge_first_threshold IS NOT NULL AND badge_growth_factor IS NOT NULL)",
+            name="ck_point_setting_badge_pair"
+        ),
+        CheckConstraint(
+            "badge_first_threshold IS NULL OR badge_first_threshold > 0",
+            name="ck_point_setting_badge_threshold"
+        ),
+        CheckConstraint(
+            "badge_growth_factor IS NULL OR badge_growth_factor > 1",
+            name="ck_point_setting_badge_growth"
+        ),
+    )
 
 class PointTransaction(Base):
     __tablename__ = "point_transactions"
     id: Mapped[int] = mapped_column(primary_key=True)
-    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"),  nullable=False, index=True)
     response_id: Mapped[int|None] = mapped_column(ForeignKey("responses.id"), nullable=True)
-    assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True, index=True)
+    point_setting_id: Mapped[int] = mapped_column(ForeignKey("point_settings.id"),nullable=False)
     xp: Mapped[int] = mapped_column(default=0, nullable=False)
-    point_type: Mapped[PointType] = mapped_column(Enum(PointType), nullable=False)
-    comment: Mapped[str|None] = mapped_column(Text)
     earned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     # Relationer
     student: Mapped[Student] = relationship(back_populates="point_transactions")
     response: Mapped[Response|None] = relationship(back_populates="point_transactions")
-    assignment: Mapped[Assignment | None] = relationship(back_populates="point_transactions")
+    point_setting: Mapped["PointSetting"] = relationship(back_populates="point_transactions")
+    # Constraints
+    __table_args__ = (CheckConstraint("xp >= 0", name="ck_point_transaction_xp"),)
 
 class Badge(Base):
     __tablename__ = "badges"
@@ -352,13 +359,17 @@ class Badge(Base):
     icon: Mapped[str|None] = mapped_column(String(100))
     # Relationer
     point_setting: Mapped["PointSetting"] = relationship(back_populates="badge")
+    student_badges: Mapped[list["StudentBadge"]] = relationship(back_populates="badge", cascade="all, delete-orphan")
 
 class StudentBadge(Base):
     __tablename__ = "student_badges"
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), primary_key=True)
     badge_id: Mapped[int] = mapped_column(ForeignKey("badges.id"), primary_key=True)
-    level: Mapped[int] = mapped_column(default=0)
+    level: Mapped[int] = mapped_column(default=1, nullable=False)
     awarded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    # Relationer
+    student: Mapped["Student"] = relationship(back_populates="student_badges")
+    badge: Mapped["Badge"] = relationship(back_populates="student_badges")
 
 # -------------------------------------------------
 # OTHER TABLES
@@ -379,6 +390,7 @@ class Choice(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     question_id: Mapped[int] = mapped_column(ForeignKey('questions.id'))
     text: Mapped[str] = mapped_column(Text)
+    order_index: Mapped[int] = mapped_column(default=0)
     is_correct: Mapped[bool] = mapped_column(default=False)
     # Relationer
     question: Mapped["Question"] = relationship(back_populates="choices")
@@ -392,7 +404,7 @@ class RememberToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_used: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     ip_address: Mapped[str | None] = mapped_column(String(100))
-    device: Mapped[str | None] = mapped_column(String(300))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
     # Relationer
     user: Mapped[User] = relationship(back_populates="remember_tokens")
 

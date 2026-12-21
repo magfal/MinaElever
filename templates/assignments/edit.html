@@ -231,7 +231,7 @@
                             {% for assignment_type in assignment_types %}
                                 <option
                                     value="{{ assignment_type.name }}"
-                                    {% if assignment.assignment_type == assignment_type %}
+                                    {% if assignment.type == assignment_type %}
                                             selected
                                         {% endif %}
                                     >

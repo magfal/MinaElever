@@ -4,7 +4,7 @@ from flask import render_template, request, redirect, url_for, flash, g, abort
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 from app.extensions import db
-from app.models import Template, Assignment, AssignmentType, Student, Group, Team, Response, ResponseStatus, ResponseType, ResponseSource
+from app.models import Template, Assignment, AssignmentType, Student, Group, Team, Response, ResponseStatus, ResponseType
 from app.services.utils import utc_now, local_to_utc, utcify, SWEDEN_TZ
 
 assignments_bp = Blueprint(
@@ -33,7 +33,7 @@ def update_assignment_response_status(student_id):
         .join(Response.assignment)
         .where(
             Response.student_id == student_id,
-            Response.response_type == ResponseType.ASSIGNMENT,
+            Response.type == ResponseType.ASSIGNMENT,
             Response.status == ResponseStatus.PREPARED,
             Assignment.start_time.is_not(None),
             Assignment.start_time <= now,
@@ -80,13 +80,13 @@ def manage():
     # Uppgiftstyp
     if assignment_type:
         try:
-            assignment_type_enum = AssignmentType[assignment_type]
+            assignment_type_enum = AssignmentType[type]
         except KeyError:
             assignment_type_enum = None
 
         if assignment_type_enum is not None:
             query = query.where(
-                Assignment.assignment_type == assignment_type_enum
+                Assignment.type == assignment_type_enum
             )
 
     # Från datum
@@ -340,7 +340,7 @@ def create():
     assignment = Assignment(
         author_id=g.user.id,
         template_id=template.id,
-        assignment_type=assignment_type,
+        type=assignment_type,
         label=label,
         start_time=start_time,
         end_time=end_time,
@@ -348,18 +348,13 @@ def create():
 
     db.session.add(assignment)
 
-    response_status = (
-        ResponseStatus.OPEN
-        if start_time is not None and start_time <= utc_now()
-        else ResponseStatus.PREPARED
-    )
+    response_status = ResponseStatus.PREPARED
 
     for student in students:
         response = Response(
             student=student,
             author_id=g.user.id,
-            response_type=ResponseType.ASSIGNMENT,
-            source=ResponseSource.ASSIGNMENT,
+            type=ResponseType.ASSIGNMENT,
             status=response_status,
             assignment=assignment,
         )
@@ -471,7 +466,7 @@ def update(assignment_id):
     # Uppdatera
     assignment.start_time = start_time
     assignment.end_time = end_time
-    assignment.assignment_type = assignment_type
+    assignment.type = assignment_type
     db.session.commit()
     flash(
         "Uppgiften ändrades.",

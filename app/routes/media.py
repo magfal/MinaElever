@@ -134,8 +134,8 @@ def grid():
     return render_template(
         "media/_grid.html",
         media=media,
-        selectable=True,
-        media_manage=False,
+        selectable=False,
+        media_manage=True,
     )
 
 @media_bp.post("/upload")

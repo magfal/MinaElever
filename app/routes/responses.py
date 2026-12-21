@@ -1,15 +1,7 @@
 from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import select
-
 from app.extensions import db
-from app.models import (
-    PointTransaction,
-    PointType,
-    Response,
-    ResponseSource,
-    ResponseStatus,
-    ResponseType,
-)
+from app.models import (PointTransaction, PointSetting, PointType, Response, ResponseStatus, ResponseType)
 from app.routes.students import get_selected_students
 from app.services.auth import teacher_required
 from app.services.utils import utc_now
@@ -84,13 +76,23 @@ def add_observation():
     # Om den saknas i POST är observationen privat.
     is_private = request.form.get("visible") != "on"
     submitted_at = utc_now()
+    point_setting = None
+
+    if xp is not None:
+        point_setting = db.session.scalar(
+            select(PointSetting).where(
+                PointSetting.point_type == PointType.TEACHER_REWARD
+            )
+        )
+
+        if point_setting is None:
+            abort(500, description="PointSetting för lärarbelöning saknas.")
 
     for student in students:
         response = Response(
             student=student,
             author_id=g.user.id,
-            response_type=ResponseType.OBSERVATION,
-            source=ResponseSource.TEACHER,
+            type=ResponseType.OBSERVATION,
             status=ResponseStatus.SAVED,
             answer={"text": text},
             is_private=is_private,
@@ -103,9 +105,8 @@ def add_observation():
                 PointTransaction(
                     student=student,
                     response=response,
+                    point_setting=point_setting,
                     xp=xp,
-                    point_type=PointType.TEACHER_REWARD,
-                    comment=text,
                     earned_at=submitted_at,
                 )
             )
