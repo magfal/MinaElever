@@ -1,4 +1,3 @@
-
 {% extends "student_base.html" %}
 
 {% block title %}
@@ -7,7 +6,6 @@
 
 {% block content %}
 <div class="container-fluid px-3 py-3">
-
     <!-- Sidhuvud -->
     <div class="d-flex justify-content-between align-items-start mb-4">
         <div>
@@ -15,7 +13,6 @@
                class="text-decoration-none small">
                 <i class="bi bi-arrow-left"></i> Tillbaka till översikten
             </a>
-
             <h1 class="h3 mt-2 mb-1">
                 {{ assignment.label or assignment.template.title }}
             </h1>
@@ -53,9 +50,18 @@
 
                 <div>
                     <div class="small text-muted">Status</div>
-                    <div>{{ student_response.status.value }}</div>
+                    <div>
+                        {% if can_edit %}
+                            <span class="badge text-bg-primary">
+                                Pågående
+                            </span>
+                        {% else %}
+                            <span class="badge text-bg-success">
+                                Inlämnad
+                            </span>
+                        {% endif %}
+                    </div>
                 </div>
-
             </div>
         </div>
     </div>
@@ -91,17 +97,64 @@
                                   readonly>{{ question.text }}</textarea>
                         <div class="question-rendered"></div>
 
-                        <!-- Svarsalternativ -->
-                        {% if question.choices %}
-                            <div class="mt-4">
-                                {% for choice in question.choices %}
-                                    <div class="border rounded p-3 mb-2">
-                                        {{ choice.text }}
-                                    </div>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
+                        <!-- Elevens svar -->
+                        {% set answer = saved_answers.get(question.id) %}
 
+                        <div class="mt-4">
+
+                            <label class="form-label fw-semibold">
+                                Ditt svar
+                            </label>
+
+                            {% if question.question_type.name == "TEXT" %}
+                                <form
+                                    hx-post="{{ url_for(
+                                        'student.save_assignment_answer',
+                                        assignment_id=assignment.id,
+                                        student_id=student.id
+                                    ) }}"
+                                    hx-trigger="input changed delay:800ms from:textarea"
+                                    hx-target="#save-status-{{ question.id }}"
+                                    hx-swap="innerHTML"
+                                    hx-sync="this:queue last"
+                                >
+
+                                    <input
+                                        type="hidden"
+                                        name="question_id"
+                                        value="{{ question.id }}"
+                                    >
+
+                                    <input
+                                        type="hidden"
+                                        name="csrf_token"
+                                        value="{{ csrf_token }}"
+                                    >
+
+                                    <textarea
+                                        name="answer"
+                                        class="form-control"
+                                        rows="5"
+                                        placeholder="Skriv ditt svar här..."
+                                        {% if not can_edit %}disabled{% endif %}
+                                    >{{ answer if answer is string else '' }}</textarea>
+
+                                    <div
+                                        id="save-status-{{ question.id }}"
+                                        class="small text-muted mt-2"
+                                        aria-live="polite"
+                                    >
+                                        {% if answer is not none %}
+                                            Tidigare sparat
+                                        {% else %}
+                                            Inget svar sparat ännu
+                                        {% endif %}
+                                    </div>
+
+                                </form>
+
+                            {% endif %}
+                        </div>
                     </div>
                 </div>
             {% endfor %}

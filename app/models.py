@@ -45,9 +45,9 @@ class AssignmentStatus(enum.Enum):
     ARCHIVED = "Arkiverad"
 
 class ResponseType(enum.Enum):
-    ASSIGNMENT = "Uppgift"
-    PRACTICE = "Övning"
-    ASSESSMENT = "Bedömning"
+    ASSIGNMENT = "Uppgift"          # Inlämning av uppgift från elev till lärare (en per fråga)
+    PRACTICE = "Övning"             # Övning från elev till lärare (en per assignment)
+    ASSESSMENT = "Bedömning"        # Bedömning från lärare till elev (en per assignment)
     QUESTION = "Fråga"              # Fråga från elev till lärare eller kamrat
     ANSWER = "Svar"                 # Svar från lärare eller kamrat till elev
     OBSERVATION = "Observation"     # Observation från lärare eller kamrat till elev

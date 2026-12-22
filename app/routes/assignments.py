@@ -9,7 +9,7 @@ from sqlalchemy.orm import selectinload
 from app.extensions import db
 from app.models import (
     Template, Assignment, Student, Group, Team, Response, 
-    AssignmentType, ResponseStatus, ResponseType
+    AssignmentType, ResponseStatus, ResponseType, QuestionTemplateLink,
     )
 from app.services.utils import utc_now, local_to_utc, utcify, SWEDEN_TZ
 from app.services.auth import teacher_required
@@ -17,6 +17,93 @@ from app.services.auth import teacher_required
 assignments_bp = Blueprint("assignments", __name__, url_prefix="/assignments")
 
 ## Hjälpfunktioner
+
+def create_assignment_responses(assignment, students):
+    """
+    Skapar Response-poster när en uppgift tilldelas.
+
+    ASSIGNMENT:
+        En Response per fråga och elev.
+
+    PRACTICE:
+        En Response per elev och övning.
+
+    Alla poster får status PREPARED.
+    """
+
+    # ----------------------------------------
+    # PRACTICE
+    # ----------------------------------------
+
+    if assignment.type == AssignmentType.PRACTICE:
+
+        for student in students:
+
+            response = Response(
+                student_id=student.id,
+                author_id=assignment.author_id,
+                assignment=assignment,
+                type=ResponseType.PRACTICE,
+                status=ResponseStatus.PREPARED,
+                answer=None
+            )
+
+            db.session.add(response)
+
+        return
+
+    # ----------------------------------------
+    # ASSIGNMENT
+    # ----------------------------------------
+
+    question_ids = []
+
+    # Uppgift baserad på en mall
+    if assignment.template_id is not None:
+
+        question_ids = db.session.scalars(
+            select(QuestionTemplateLink.question_id)
+            .where(
+                QuestionTemplateLink.template_id ==
+                assignment.template_id
+            )
+            .order_by(
+                QuestionTemplateLink.order_index
+            )
+        ).all()
+
+    # Uppgift baserad på en enda fråga
+    elif assignment.question_id is not None:
+
+        question_ids = [assignment.question_id]
+
+    # Uppgiften måste innehålla frågor
+    if not question_ids:
+
+        raise ValueError(
+            "Uppgiften innehåller inga frågor."
+        )
+
+    # ----------------------------------------
+    # Skapa frågesvar för varje elev
+    # ----------------------------------------
+
+    for student in students:
+
+        for question_id in question_ids:
+
+            response = Response(
+                student_id=student.id,
+                author_id=assignment.author_id,
+                assignment=assignment,
+                question_id=question_id,
+                type=ResponseType.ASSIGNMENT,
+                status=ResponseStatus.PREPARED,
+                answer=None
+            )
+
+            db.session.add(response)
+
 def assignment_status(assignment):
     now = utc_now()
     start_time = utcify(assignment.start_time)
@@ -355,19 +442,29 @@ def create():
 
     db.session.add(assignment)
 
-    response_status = ResponseStatus.PREPARED
+    try:
 
-    for student in students:
-        response = Response(
-            student=student,
-            author_id=g.user.id,
-            type=ResponseType.ASSIGNMENT,
-            status=response_status,
-            assignment=assignment,
+        create_assignment_responses(
+            assignment,
+            students
         )
-        assignment.responses.append(response)
 
-    db.session.commit()
+        db.session.commit()
+
+    except ValueError as exc:
+
+        db.session.rollback()
+
+        flash(
+            str(exc),
+            "warning"
+        )
+
+        return redirect(
+            url_for("assignments.new")
+        )
+
+
     flash(
         "Uppgiften skapades.",
         "success",
@@ -435,7 +532,7 @@ def update(assignment_id):
     else:
         end_time = None
     # Kontrollera tider
-    if (end_time is not None and end_time <= start_time):
+    if (start_time is not None and end_time is not None and end_time <= start_time):
         flash(
             "Sluttiden måste vara senare än starttiden.",
             "warning",
