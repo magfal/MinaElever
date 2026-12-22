@@ -1,6 +1,10 @@
 import os
 from datetime import date, timedelta
-from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, send_file
+from flask import (
+    Blueprint, 
+    render_template, redirect, url_for, flash, abort, send_file,
+    request
+    )
 from sqlalchemy import  func
 from app.extensions import db
 from app.models import Media, Tag, Question,MediaType, TagType 

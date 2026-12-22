@@ -1,17 +1,20 @@
 from flask import Blueprint
 from datetime import date, datetime, timedelta
-from flask import render_template, request, redirect, url_for, flash, g, abort
+from flask import (
+    render_template, redirect, url_for, flash, abort,
+    request, g
+    )
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 from app.extensions import db
-from app.models import Template, Assignment, AssignmentType, Student, Group, Team, Response, ResponseStatus, ResponseType
+from app.models import (
+    Template, Assignment, Student, Group, Team, Response, 
+    AssignmentType, ResponseStatus, ResponseType
+    )
 from app.services.utils import utc_now, local_to_utc, utcify, SWEDEN_TZ
+from app.services.auth import teacher_required
 
-assignments_bp = Blueprint(
-    "assignments", 
-    __name__,
-    url_prefix="/assignments"
-)
+assignments_bp = Blueprint("assignments", __name__, url_prefix="/assignments")
 
 ## Hjälpfunktioner
 def assignment_status(assignment):
@@ -45,7 +48,7 @@ def update_assignment_response_status(student_id):
     changed = False
 
     for response in responses:
-        response.status = ResponseStatus.OPEN
+        response.status = ResponseStatus.PREPARED
         changed = True
 
     if changed:
@@ -53,6 +56,7 @@ def update_assignment_response_status(student_id):
 
 # Routes
 @assignments_bp.get("/manage")
+@teacher_required
 def manage():
     search = request.args.get("search", "").strip()
     status = request.args.get("status", "").strip()
@@ -150,6 +154,7 @@ def manage():
     )
 
 @assignments_bp.get("/new")
+@teacher_required
 def new():
     # En elev från studentsidan:
     single_student_id = request.args.get("student_id", type=int)
@@ -203,6 +208,7 @@ def new():
     )
 
 @assignments_bp.get("/edit/<int:assignment_id>")
+@teacher_required
 def edit(assignment_id):
     assignment = db.session.get(
         Assignment,
@@ -241,6 +247,7 @@ def edit(assignment_id):
     )
 
 @assignments_bp.post("/new")
+@teacher_required
 def create():
     template_id = request.form.get("template_id", type=int)
     start_time_text = request.form.get("start_time", "").strip()
@@ -368,6 +375,7 @@ def create():
     return redirect(url_for("assignments.manage"))
 
 @assignments_bp.post("/edit/<int:assignment_id>")
+@teacher_required
 def update(assignment_id):
     assignment = db.session.get(Assignment, assignment_id)
     if assignment is None:
@@ -481,6 +489,7 @@ def update(assignment_id):
     )
 
 @assignments_bp.post("/start/<int:assignment_id>")
+@teacher_required
 def start(assignment_id):
     assignment = db.session.get(Assignment, assignment_id)
     if assignment is None:
@@ -517,6 +526,7 @@ def start(assignment_id):
     )
 
 @assignments_bp.get("/<int:assignment_id>/afterwork")
+@teacher_required
 def afterwork(assignment_id):
     assignment = db.session.get(Assignment, assignment_id)
 

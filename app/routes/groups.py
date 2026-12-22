@@ -1,4 +1,8 @@
-from flask import Blueprint, render_template, g, request, redirect, url_for, flash, make_response, abort
+from flask import (
+    Blueprint, 
+    render_template, redirect, url_for, flash, make_response, abort,
+    g, request
+    )
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db

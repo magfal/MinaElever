@@ -1,20 +1,15 @@
 from flask import Blueprint
 import hashlib
-from datetime import datetime, timedelta, timezone
-from rapidfuzz import fuzz
-from flask import Flask, render_template, request, redirect, session, url_for, flash, g, make_response
+from flask import (
+    render_template, redirect, url_for, flash, make_response, 
+    request, session, current_app, g)
 from sqlalchemy import select, delete
 from app.extensions import db
 from app.models import User, Teacher, Student, RememberToken
-from app.services.auth import create_remember_token, redirect_after_login, generate_code
-from flask import current_app
+from app.services.auth import create_remember_token, redirect_after_login
 from app.services.htmx import toast
 
-auth_bp = Blueprint(
-    "auth", 
-    __name__,
-    url_prefix="/auth"
-)
+auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 @auth_bp.route("/bootstrap", methods=["GET", "POST"])
 def bootstrap():

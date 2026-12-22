@@ -1,15 +1,14 @@
 import math
-from flask import (Blueprint, abort, flash, redirect, render_template, request, url_for)
+from flask import (
+    Blueprint, 
+    abort, flash, redirect, render_template, url_for,
+    request
+    )
 from app.extensions import db
 from app.services.auth import teacher_required
 from app.services.gamification import ensure_point_settings
 
-gamification_bp = Blueprint(
-    "gamification",
-    __name__,
-    url_prefix="/gamification"
-)
-
+gamification_bp = Blueprint("gamification", __name__, url_prefix="/gamification")
 
 def parse_integer(value, label, minimum=0, optional=False):
     """Validerar ett heltalsfält."""

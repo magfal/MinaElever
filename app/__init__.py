@@ -22,6 +22,7 @@ from app.extensions import db
 from app.services.auth import register_auth
 from app.services.utils import SWEDEN_TZ, utcify
 from datetime import datetime
+from app.config import MAX_CONTENT_LENGTH
         
 def register_blueprints(app):
     from app.routes.assignments import assignments_bp
@@ -139,7 +140,7 @@ def create_app():
         return {"now": datetime.now()}
 
     configure_app(app)
-    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
     db.init_app(app)
     register_auth(app)
     app.jinja_env.filters["local_datetime"] = local_datetime

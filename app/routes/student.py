@@ -1,20 +1,18 @@
 from flask import Blueprint
-from flask import Flask, render_template, request, redirect, session, url_for, flash, jsonify, g, make_response, abort
-from sqlalchemy import select, delete, and_, or_
-from sqlalchemy.exc import IntegrityError
+from flask import (
+    Blueprint, 
+    render_template, redirect, url_for, abort, 
+    request, session, g)
+from sqlalchemy import select
 from sqlalchemy.orm import joinedload
-from flask_sqlalchemy import SQLAlchemy
 from app.extensions import db
-from app.models import QuestionType, TagType, MediaType, AssignmentType, PointType, ResponseType
-from app.models import QuestionTemplateLink, ResponseStatus
-from app.models import Question, Template, Assignment, Response, User, Teacher, Student, Group, PointTransaction, Badge, Tag, Choice, RememberToken, Media 
-from app.services.utils import utc_now, local_to_utc, utcify, SWEDEN_TZ
+from app.models import (
+    Question, Assignment, Response, Teacher, Student,
+    ResponseType, QuestionTemplateLink, ResponseStatus
+    )
+from app.services.utils import utc_now
 
-student_bp = Blueprint(
-    "student", 
-    __name__,
-    url_prefix="/student"
-)
+student_bp = Blueprint("student", __name__, url_prefix="/student")
 
 def get_student(student_id):
     if isinstance(g.user, Teacher):

@@ -1,17 +1,21 @@
-from flask import (Blueprint, abort, flash, g, jsonify, make_response, redirect, render_template, request, url_for)
-from datetime import timedelta
-
-from sqlalchemy import select, func, or_
+from flask import (
+    Blueprint, 
+    abort, flash, jsonify, make_response, redirect, render_template, url_for, 
+    request, g 
+    )
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
-from app.models import (Response, Student, Group, Team, PointSetting, PointTransaction, PointType)
-from app.services.auth import (generate_code, logout_everywhere, teacher_required)
+from app.models import (
+    Response, Student, Group, Team, 
+    PointSetting, PointTransaction, PointType
+)
+from app.services.auth import generate_code, logout_everywhere, teacher_required
 from app.services.htmx import toast
 from app.services.utils import utc_now
+from app.config import ACTIVITY_COUNT_WINDOW   
 
-# Standardperiod för aktivitetsräknarna. Den ska senare kunna
-# ställas in via spelregelsidan.
-ACTIVITY_COUNT_WINDOW = timedelta(hours=24)
+students_bp = Blueprint("students", __name__, url_prefix="/students")
 
 ACTIVITY_POINT_TYPES = {
     "USE_CONCEPTS": PointType.USE_CONCEPTS,
@@ -19,12 +23,6 @@ ACTIVITY_POINT_TYPES = {
     "COMMUNICATION": PointType.COMMUNICATION,
     "FOCUS": PointType.FOCUS,
 }
-
-students_bp = Blueprint(
-    "students",
-    __name__,
-    url_prefix="/students"
-)
 
 # ---------------------------------------------------------
 # Hjälpfunktioner
@@ -481,7 +479,7 @@ def create_admin_response():
         return redirect(url_for("students.manage"))
     students = get_selected_students(student_ids)
     return render_template(
-        "admin/create_response.html",
+        "responses/create_response.html",
         students=students,
         type=type
     )

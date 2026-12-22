@@ -1,11 +1,18 @@
 import re
 from urllib.parse import urlparse
 from datetime import date, timedelta
-from flask import Blueprint, render_template, request, redirect, url_for, flash, g, abort
+from flask import (
+    Blueprint, 
+    render_template, redirect, url_for, flash, abort,
+    request, g
+    )
 from sqlalchemy import select, case
 from sqlalchemy.orm import selectinload
 from app.extensions import db
-from app.models import Media, Tag, TagType, QuestionType, Question, Template, QuestionTemplateLink, Choice, MediaType 
+from app.models import (
+    Media, Tag, Question, Template, Choice,
+    TagType, QuestionType, QuestionTemplateLink, MediaType
+    ) 
 from app.services.auth import teacher_required
 from app.services.utils import utc_now, utcify
 from app.services.tags import get_selected_tags

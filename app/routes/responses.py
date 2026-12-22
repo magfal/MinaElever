@@ -1,53 +1,22 @@
 from pathlib import Path
 from uuid import uuid4
-
 from flask import (
     Blueprint,
-    abort,
-    flash,
-    g,
-    redirect,
-    render_template,
-    request,
-    send_file,
-    url_for,
+    abort, flash, redirect, render_template, send_file, url_for,
+    g, request,
 )
 from sqlalchemy import select
-
-from app.extensions import db
 from app.models import (
-    Student,
-    Teacher,
-    Assignment,
-    Media,
-    MediaType,
-    QuestionVisibility,
-    PointTransaction,
-    PointSetting,
-    PointType,
-    Response,
-    ResponseStatus,
-    ResponseType,
+    Student, Teacher, Assignment, Media, Response,
+    MediaType, QuestionVisibility, PointTransaction, PointSetting, PointType, ResponseStatus, ResponseType,
 )
-
-from flask import Blueprint, abort, flash, g, redirect, render_template, request, url_for
-from sqlalchemy import select
 from app.extensions import db
-from app.models import (Student, Teacher, Assignment, Media, MediaType, QuestionVisibility, PointTransaction, PointSetting, PointType, Response, ResponseStatus, ResponseType)
 from app.routes.students import get_selected_students
 from app.services.auth import teacher_required
-from app.services.utils import utc_now
-from pathlib import Path
-from uuid import uuid4
-from flask import send_file
-from app.services.utils import save_image
+from app.services.utils import utc_now, save_image
+from app.config import MAX_QUESTION_IMAGES
 
-responses_bp = Blueprint(
-    "responses",
-    __name__,
-    url_prefix="/responses",
-)
-
+responses_bp = Blueprint("responses", __name__, url_prefix="/responses",)
 
 @responses_bp.route("/add_observation", methods=["GET", "POST"])
 @teacher_required
@@ -165,9 +134,6 @@ def add_note():
     if student_id:
         return redirect(url_for("students.student_timeline", student_id=student_id))
     return redirect(url_for("students.manage"))
-
-MAX_QUESTION_IMAGES = 4
-
 
 def can_view_question(question, viewer):
     """Avgör om användaren får se frågan och hela dess tråd."""
