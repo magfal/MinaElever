@@ -324,9 +324,12 @@ function showTagModal(targetId, modalId) {
 // Frågepreview
 // ------------------------------------------------------------
 
-function setupQuestionPreview() {
-    const textarea = document.getElementById("questionText");
-    const preview = document.getElementById("questionPreview");
+function setupQuestionPreview(
+    textareaId = "questionText",
+    previewId = "questionPreview"
+) {
+    const textarea = document.getElementById(textareaId);
+    const preview = document.getElementById(previewId);
 
     if (!textarea || !preview || textarea.dataset.previewInitialized) {
         return;
@@ -340,7 +343,6 @@ function setupQuestionPreview() {
         }
 
         let html = marked.parse(textarea.value);
-
         html = replaceMediaReferences(html);
 
         preview.innerHTML = DOMPurify.sanitize(html);

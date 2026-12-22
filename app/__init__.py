@@ -133,12 +133,13 @@ def create_app():
         template_folder="../templates",
         static_folder="../static"
         )
-    
+
     @app.context_processor
     def inject_now():
         return {"now": datetime.now()}
 
     configure_app(app)
+    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
     db.init_app(app)
     register_auth(app)
     app.jinja_env.filters["local_datetime"] = local_datetime

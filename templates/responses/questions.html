@@ -1,0 +1,194 @@
+{% extends "student_base.html" %}
+
+{% block title %}
+    Frågor och svar - Spåren
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-3 py-4">
+
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="h4 mb-0">Frågor och svar</h1>
+    </div>
+
+    {% if not teacher_view %}
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Ställ en fråga</h2>
+
+            <form
+                method="post"
+                enctype="multipart/form-data"
+            >
+                <div class="mb-3">
+                    <label for="questionText" class="form-label">
+                        Din fråga
+                    </label>
+                    <textarea
+                        class="form-control"
+                        id="questionText"
+                        name="text"
+                        rows="4"
+                        required
+                        placeholder="Skriv din fråga här..."
+                    ></textarea>
+                </div>
+
+                <div class="mb-3">
+                    <label for="assignmentId" class="form-label">
+                        Gäller frågan en uppgift?
+                    </label>
+                    <select
+                        class="form-select"
+                        id="assignmentId"
+                        name="assignment_id"
+                    >
+                        <option value="">Allmän fråga</option>
+                        {% for assignment in assignments %}
+                            <option value="{{ assignment.id }}">
+                                {{ assignment.template.title }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">
+                        Välj en uppgift om frågan gäller något i den.
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="visibility" class="form-label">
+                        Vem ska kunna se frågan?
+                    </label>
+                    <select
+                        class="form-select"
+                        id="visibility"
+                        name="visibility"
+                        required
+                    >
+                        <option value="TEACHERS">Bara lärare</option>
+                        <option value="ASSIGNMENT">
+                            Alla med samma uppgift
+                        </option>
+                        <option value="GROUP">Hela klassen</option>
+                        <option value="TEAM">Ett team</option>
+                    </select>
+                    <div class="form-text">
+                        För en uppgiftsfråga väljer du
+                        "Alla med samma uppgift" eller "Bara lärare".
+                        För en allmän fråga väljer du klass, team
+                        eller bara lärare.
+                    </div>
+                </div>
+
+                {% if teams %}
+                <div class="mb-3">
+                    <label for="teamId" class="form-label">
+                        Team
+                    </label>
+                    <select
+                        class="form-select"
+                        id="teamId"
+                        name="team_id"
+                    >
+                        <option value="">Välj team</option>
+                        {% for team in teams %}
+                            <option value="{{ team.id }}">
+                                {{ team.name }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">
+                        Används när du väljer "Ett team".
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="mb-3">
+                    <label for="questionImages" class="form-label">
+                        Bifoga bilder
+                    </label>
+                    <input
+                        class="form-control"
+                        type="file"
+                        id="questionImages"
+                        name="images"
+                        accept="image/*"
+                        multiple
+                    >
+                    <div class="form-text">
+                        Du kan bifoga högst 4 bilder.
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-success">
+                    Skicka fråga
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
+    <h2 class="h5 mb-3">Frågor</h2>
+
+    {% if questions %}
+        <div class="d-flex flex-column gap-3">
+            {% for question in questions %}
+                <a
+                    href="{{ url_for(
+                        'responses.question_detail',
+                        question_id=question.id
+                    ) }}"
+                    class="text-decoration-none text-dark"
+                >
+                    <article class="card border-0 shadow-sm">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between
+                                        align-items-start gap-3 mb-2">
+                                <div class="fw-semibold">
+                                    {{ question.author.name }}
+                                </div>
+                                <small class="text-secondary">
+                                    {{ question.created_at.strftime(
+                                        "%Y-%m-%d %H:%M"
+                                    ) }}
+                                </small>
+                            </div>
+
+                            <div class="mb-3">
+                                {{ question.answer.get("text", "") }}
+                            </div>
+
+                            {% if question.media %}
+                                <div class="small text-secondary mb-2">
+                                    <i class="bi bi-paperclip"></i>
+                                    {{ question.media|length }} bifogade bilder
+                                </div>
+                            {% endif %}
+
+                            <div class="d-flex justify-content-between
+                                        align-items-center border-top pt-3">
+                                <small class="text-secondary">
+                                    {{ question.student.name }}
+                                </small>
+                                <span class="small text-success">
+                                    Öppna tråd →
+                                </span>
+                            </div>
+                        </div>
+                    </article>
+                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card border-0 shadow-sm">
+            <div class="card-body text-center py-5">
+                <h3 class="h6">Inga frågor ännu</h3>
+                <p class="text-secondary mb-0">
+                    Här visas frågor som du har rätt att se.
+                </p>
+            </div>
+        </div>
+    {% endif %}
+
+</div>
+{% endblock %}

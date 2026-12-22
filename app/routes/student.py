@@ -100,8 +100,8 @@ def student_view(student_id):
 
 @student_bp.route("/questions/<int:student_id>")
 def questions(student_id):
-    return redirect(url_for(
-        "student.index")
+    return redirect(
+        url_for("responses.question_list", student_id=student_id)
     )
 
 @student_bp.route("/old_assignments/<int:student_id>")

@@ -71,7 +71,13 @@ class PointType(enum.Enum):
     DEVELOP = "Utveckla"
     COMMUNICATION = "Kommunikation"
     FOCUS = "Fokus"
-    
+
+class QuestionVisibility(enum.Enum):
+    TEACHERS = "Bara lärare"
+    ASSIGNMENT = "Alla med samma uppgift"
+    GROUP = "Hela klassen"
+    TEAM = "Ett team"
+
 # -------------------------------------------------
 # ASSOCIATION + JOINT ENTITY TABLES 
 # -------------------------------------------------
@@ -207,13 +213,15 @@ class Response(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     student_id: Mapped[int] = mapped_column(ForeignKey("students.id"), nullable=False, index=True)
     author_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    team_id: Mapped[int | None] = mapped_column(ForeignKey("teams.id"), nullable=True)
     question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), nullable=True)
     assignment_id: Mapped[int | None] = mapped_column(ForeignKey("assignments.id"), nullable=True)
     parent_response_id: Mapped[int | None] = mapped_column(ForeignKey("responses.id"), nullable=True)
+    is_private: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    visibility: Mapped[QuestionVisibility | None] = mapped_column(Enum(QuestionVisibility), nullable=True)
     type: Mapped[ResponseType] = mapped_column(Enum(ResponseType), nullable=False)
     status: Mapped[ResponseStatus] = mapped_column(Enum(ResponseStatus), default=ResponseStatus.PREPARED, nullable=False)
     answer: Mapped[Any | None] = mapped_column(JSON)
-    is_private: Mapped[bool] = mapped_column(default=False,  nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -222,6 +230,7 @@ class Response(Base):
     # Relationer
     student: Mapped[Student] = relationship(back_populates="responses", foreign_keys=[student_id])
     author: Mapped[User] = relationship(back_populates="responses_created", foreign_keys=[author_id])
+    team: Mapped[Team | None] = relationship(back_populates="responses", foreign_keys=[team_id])
     assignment: Mapped[Assignment | None] = relationship(back_populates="responses")
     question: Mapped[Question | None] = relationship(back_populates="responses")
     media: Mapped[list[Media]] = relationship(secondary=response_media_link, back_populates="responses")
@@ -233,7 +242,6 @@ class Response(Base):
 # -------------------------------------------------
 # INDIVIDS
 # -------------------------------------------------
-
 class Group(Base):
     __tablename__ = "groups"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -241,9 +249,9 @@ class Group(Base):
     name: Mapped[str] = mapped_column(String(50), unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     #Relationer
-    author: Mapped["User"] = relationship(back_populates="groups_created",foreign_keys=[author_id])
-    students: Mapped[list["Student"]] = relationship(back_populates="group", foreign_keys="Student.group_id", order_by="Student.name")
-    teachers: Mapped[list["Teacher"]] = relationship(secondary=teacher_group_link, back_populates="groups")
+    author: Mapped[User] = relationship(back_populates="groups_created",foreign_keys=[author_id])
+    students: Mapped[list[Student]] = relationship(back_populates="group", foreign_keys="Student.group_id", order_by="Student.name")
+    teachers: Mapped[list[Teacher]] = relationship(secondary=teacher_group_link, back_populates="groups")
 
 class Team(Base):
     __tablename__ = "teams"
@@ -253,7 +261,8 @@ class Team(Base):
     description: Mapped[str | None] = mapped_column(String(120))
     # Relationer
     author: Mapped[User] = relationship(back_populates="teams_created", foreign_keys=[author_id])
-    students: Mapped[list["Student"]] = relationship(secondary=student_team_link, back_populates="teams")
+    students: Mapped[list[Student]] = relationship(secondary=student_team_link, back_populates="teams")
+    responses: Mapped[list["Response"]] = relationship(back_populates="team")
     # Contraint
     __table_args__ = (UniqueConstraint("author_id", "name", name="uq_team_author_name"),)
 

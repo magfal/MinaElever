@@ -44,30 +44,37 @@ def local_to_utc(dt):
     return dt.astimezone(timezone.utc)
 
 # Sparar en uppladdad bildfil för en fråga, konverterar den till WebP och returnerar metadata.
-def save_image(file):
+def save_image(file, subfolder="questions"):
     if not file or not file.filename:
         return None
+
     try:
         image = Image.open(file)
+        max_pixels = 20_000_000
+        if image.width * image.height > max_pixels:
+            raise ValueError("Bilden har för hög upplösning.")
         image.verify()
     except (UnidentifiedImageError, OSError):
         raise ValueError("Filen är inte en giltig bild.")
-    # Öppna bilden igen efter verify()
+
     file.stream.seek(0)
     image = Image.open(file)
-    # Gör om till RGB så att vi kan spara som WebP
+
     if image.mode not in ("RGB", "RGBA"):
         image = image.convert("RGB")
-    # Begränsa bildens största dimension
+
     max_size = 1600
     image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
-    # Katalog för frågebilder
-    upload_dir = Path(current_app.config["UPLOAD_FOLDER"]) / "questions"
+
+    upload_dir = Path(current_app.config["UPLOAD_FOLDER"]) / subfolder
     upload_dir.mkdir(parents=True, exist_ok=True)
-    original_name = file.filename
+
+    original_name = secure_filename(file.filename)
     storage_name = f"{uuid.uuid4().hex}.webp"
     filepath = upload_dir / storage_name
+
     image.save(filepath, "WEBP", quality=82, method=6)
+
     return {
         "name": original_name,
         "filepath": str(filepath),

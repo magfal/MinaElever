@@ -1,0 +1,194 @@
+{% extends "student_base.html" %}
+
+{% block title %}
+    Fråga - Spåren
+{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-3 py-4">
+
+    <div class="mb-3">
+        <a
+            href="{{ url_for(
+                'responses.question_list',
+                student_id=student.id
+            ) }}"
+            class="text-decoration-none"
+        >
+            <i class="bi bi-arrow-left"></i>
+            Tillbaka till frågor
+        </a>
+    </div>
+
+    <!-- Ursprunglig fråga -->
+    <article class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <div class="d-flex justify-content-between
+                        align-items-start gap-3 mb-3">
+                <div>
+                    <div class="fw-semibold">
+                        {{ question.author.name }}
+                    </div>
+                    <small class="text-secondary">
+                        {{ question.created_at.strftime("%Y-%m-%d %H:%M") }}
+                    </small>
+                </div>
+            </div>
+
+            <div class="question-text">
+                {{ question.answer.get("text", "") }}
+            </div>
+
+            {% if question.media %}
+                <div class="row g-3 mt-2">
+                    {% for media in question.media %}
+                        <div class="col-6 col-md-4 col-lg-3">
+                            <a
+                                href="{{ url_for(
+                                    'responses.question_image',
+                                    question_id=question.id,
+                                    media_id=media.id
+                                ) }}"
+                                target="_blank"
+                            >
+                                <img
+                                    src="{{ url_for(
+                                        'responses.question_image',
+                                        question_id=question.id,
+                                        media_id=media.id
+                                    ) }}"
+                                    class="img-fluid rounded"
+                                    alt="Bifogad bild"
+                                >
+                            </a>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="border-top mt-3 pt-3 small text-secondary">
+                Frågan ställdes av {{ question.student.name }}
+            </div>
+        </div>
+    </article>
+
+    <!-- Kommentarer -->
+    <h2 class="h5 mb-3">
+        Kommentarer ({{ comments|length }})
+    </h2>
+
+    {% if comments %}
+        <div class="d-flex flex-column gap-3 mb-4">
+            {% for comment in comments %}
+                <article class="card border-0 shadow-sm">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between
+                                    align-items-start gap-3 mb-2">
+                            <div class="fw-semibold">
+                                {{ comment.author.name }}
+                            </div>
+                            <small class="text-secondary">
+                                {{ comment.created_at.strftime(
+                                    "%Y-%m-%d %H:%M"
+                                ) }}
+                            </small>
+                        </div>
+
+                        <div class="question-text">
+                            {{ comment.answer.get("text", "") }}
+                        </div>
+
+                        {% if comment.media %}
+                            <div class="row g-3 mt-2">
+                                {% for media in comment.media %}
+                                    <div class="col-6 col-md-4 col-lg-3">
+                                        <a
+                                            href="{{ url_for(
+                                                'responses.question_image',
+                                                question_id=question.id,
+                                                media_id=media.id
+                                            ) }}"
+                                            target="_blank"
+                                        >
+                                            <img
+                                                src="{{ url_for(
+                                                    'responses.question_image',
+                                                    question_id=question.id,
+                                                    media_id=media.id
+                                                ) }}"
+                                                class="img-fluid rounded"
+                                                alt="Bifogad bild"
+                                            >
+                                        </a>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
+                    </div>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-secondary mb-4">
+            Ingen har kommenterat ännu.
+        </p>
+    {% endif %}
+
+    <!-- Ny kommentar -->
+    <div class="card border-0 shadow-sm">
+        <div class="card-body">
+            <h2 class="h5 mb-3">Skriv en kommentar</h2>
+
+            <form
+                method="post"
+                action="{{ url_for(
+                    'responses.add_question_comment',
+                    question_id=question.id
+                ) }}"
+                enctype="multipart/form-data"
+            >
+                <div class="mb-3">
+                    <textarea
+                        class="form-control"
+                        name="text"
+                        rows="4"
+                        required
+                        placeholder="Skriv din kommentar..."
+                    ></textarea>
+                </div>
+
+                <div class="mb-3">
+                    <label for="commentImages" class="form-label">
+                        Bifoga bilder
+                    </label>
+                    <input
+                        class="form-control"
+                        type="file"
+                        id="commentImages"
+                        name="images"
+                        accept="image/*"
+                        multiple
+                    >
+                    <div class="form-text">
+                        Du kan bifoga högst 4 bilder.
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-success">
+                    Skicka kommentar
+                </button>
+            </form>
+        </div>
+    </div>
+
+</div>
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .question-text {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+</style>
+{% endblock %}
