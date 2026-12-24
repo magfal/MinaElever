@@ -16,114 +16,12 @@
         <div class="card-body">
             <h2 class="h5 mb-3">Ställ en fråga</h2>
 
-            <form
-                method="post"
-                enctype="multipart/form-data"
-            >
-                <div class="mb-3">
-                    <label for="questionText" class="form-label">
-                        Din fråga
-                    </label>
-                    <textarea
-                        class="form-control"
-                        id="questionText"
-                        name="text"
-                        rows="4"
-                        required
-                        placeholder="Skriv din fråga här..."
-                    ></textarea>
-                </div>
-
-                <div class="mb-3">
-                    <label for="assignmentId" class="form-label">
-                        Gäller frågan en uppgift?
-                    </label>
-                    <select
-                        class="form-select"
-                        id="assignmentId"
-                        name="assignment_id"
-                    >
-                        <option value="">Allmän fråga</option>
-                        {% for assignment in assignments %}
-                            <option value="{{ assignment.id }}">
-                                {{ assignment.template.title }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                    <div class="form-text">
-                        Välj en uppgift om frågan gäller något i den.
-                    </div>
-                </div>
-
-                <div class="mb-3">
-                    <label for="visibility" class="form-label">
-                        Vem ska kunna se frågan?
-                    </label>
-                    <select
-                        class="form-select"
-                        id="visibility"
-                        name="visibility"
-                        required
-                    >
-                        <option value="TEACHERS">Bara lärare</option>
-                        <option value="ASSIGNMENT">
-                            Alla med samma uppgift
-                        </option>
-                        <option value="GROUP">Hela klassen</option>
-                        <option value="TEAM">Ett team</option>
-                    </select>
-                    <div class="form-text">
-                        För en uppgiftsfråga väljer du
-                        "Alla med samma uppgift" eller "Bara lärare".
-                        För en allmän fråga väljer du klass, team
-                        eller bara lärare.
-                    </div>
-                </div>
-
-                {% if teams %}
-                <div class="mb-3">
-                    <label for="teamId" class="form-label">
-                        Team
-                    </label>
-                    <select
-                        class="form-select"
-                        id="teamId"
-                        name="team_id"
-                    >
-                        <option value="">Välj team</option>
-                        {% for team in teams %}
-                            <option value="{{ team.id }}">
-                                {{ team.name }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                    <div class="form-text">
-                        Används när du väljer "Ett team".
-                    </div>
-                </div>
-                {% endif %}
-
-                <div class="mb-3">
-                    <label for="questionImages" class="form-label">
-                        Bifoga bilder
-                    </label>
-                    <input
-                        class="form-control"
-                        type="file"
-                        id="questionImages"
-                        name="images"
-                        accept="image/*"
-                        multiple
-                    >
-                    <div class="form-text">
-                        Du kan bifoga högst 4 bilder.
-                    </div>
-                </div>
-
-                <button type="submit" class="btn btn-success">
-                    Skicka fråga
-                </button>
-            </form>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+<a class="btn btn-primary" href="{{ url_for('responses.new_question', student_id=student.id) }}">Ställ fråga</a>
+{% for key,label in [('all','Alla'),('mine','Mina frågor'),('assignment','Uppgiftsfrågor'),('open','Öppna frågor')] %}
+<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('responses.question_list', student_id=student.id, filter=key) }}">{{ label }}</a>
+{% endfor %}
+</div>
         </div>
     </div>
     {% endif %}

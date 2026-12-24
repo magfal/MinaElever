@@ -1,6 +1,7 @@
 {% extends "student_base.html" %}
 {% block title %}Uppgifter - Spåren{% endblock %}
 {% block content %}
+<div class="container-fluid px-3 py-4"><h1 class="h4 mb-3">{{ page_title | default("Uppgifter") }}</h1>
 {% if assignments %}
 <div class="row g-3">
     {% for assignment in assignments %}
@@ -12,8 +13,13 @@
                     <h2 class="h5 mb-0">{{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}</h2>
                     {% if submitted %}
                         <span class="badge text-bg-success">Inlämnad</span>
+
+                    {% elif previous | default(false) %}
+                        <span class="badge text-bg-secondary">Ej inlämnad</span>
+
                     {% elif assignment.type.name == 'PRACTICE' %}
                         <span class="badge text-bg-info">Övning</span>
+
                     {% else %}
                         <span class="badge text-bg-primary">Pågående</span>
                     {% endif %}
@@ -27,9 +33,9 @@
                 <div class="d-flex gap-2 flex-wrap">
                     <a class="btn btn-sm btn-outline-primary"
                        href="{{ url_for('student.assignment', assignment_id=assignment.id, student_id=student.id) }}">
-                        {{ 'Visa uppgift' if submitted else 'Öppna uppgift' }}
+                        {{ 'Visa uppgift' if submitted or previous | default(false) else 'Öppna uppgift' }}
                     </a>
-                    {% if assignment.type.name == 'SUBMISSION' and not teacher_view %}
+                    {% if assignment.type.name == 'SUBMISSION' and not teacher_view and not (previous | default(false)) %}
                         {% if submitted %}
                             <button class="btn btn-sm btn-success" disabled>Inlämnad</button>
                         {% else %}
@@ -51,3 +57,4 @@
 <div class="alert alert-info">Inga aktuella uppgifter.</div>
 {% endif %}
 {% endblock %}
+</div>

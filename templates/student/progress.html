@@ -1,0 +1,23 @@
+{% extends "student_base.html" %}
+{% block title %}Mina framsteg - Spåren{% endblock %}
+{% block content %}
+<div class="container-fluid px-3 py-4">
+<h1 class="h4">Mina framsteg</h1>
+<div class="card mb-4"><div class="card-body"><div class="text-muted">Totala XP</div><div class="display-6">{{ total_xp }}</div></div></div>
+<h2 class="h5">Badges</h2>
+<div class="d-flex flex-wrap gap-2 mb-4">
+{% for item in earned_badges %}
+<span class="badge text-bg-info p-3" title="{{ item.badge.point_setting.point_type.value }}">
+{% if item.badge.icon %}<i class="bi {{ item.badge.icon }}"></i>{% endif %}
+{{ item.badge.point_setting.point_type.value }} · nivå {{ item.level }}</span>
+{% else %}<p class="text-muted">Inga badges ännu.</p>{% endfor %}
+</div>
+<h2 class="h5">XP-historik</h2>
+<div class="list-group">
+{% for item in transactions %}
+<div class="list-group-item d-flex justify-content-between gap-3">
+<div>{{ item.point_setting.point_type.value }}<div class="small text-muted">{{ item.earned_at | local_datetime }}</div></div>
+<strong>+{{ item.xp }} XP</strong></div>
+{% else %}<div class="list-group-item text-muted">Inga XP-händelser ännu.</div>{% endfor %}
+</div></div>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "student_base.html" %}
+{% block title %}Elevfrågor{% endblock %}
+{% from "responses/partials/thread_replies.html" import show_replies with context %}
+{% block content %}<div class="container py-4" style="max-width:850px">
+<h1 class="h4">Elevfrågor och kommentarer</h1>
+{% for thread in threads %}
+<div class="card mb-4"><div class="card-body">
+<div class="fw-semibold">{{ thread.author.name }}</div><p style="white-space:pre-wrap">{{ (thread.answer or {}).get('text','') }}</p>
+<button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#reply-{{ thread.id }}">Kommentera</button>
+<div class="collapse mt-2" id="reply-{{ thread.id }}"><form method="post" action="{{ url_for('responses.add_question_comment', question_id=thread.id) }}"><input type="hidden" name="reply_to" value="{{ thread.id }}"><input type="hidden" name="return_to" value="assignment"><textarea class="form-control mb-2" name="text" rows="2" required></textarea><button class="btn btn-sm btn-primary">Skicka</button></form></div>
+{{ show_replies(comment_trees.get(thread.id, []), thread, 0, 'assignment') }}
+</div></div>
+{% else %}<p class="text-muted">Inga synliga frågor ännu.</p>{% endfor %}
+<a class="btn btn-outline-secondary" href="{{ url_for('student.assignment', student_id=student.id, assignment_id=assignment_id) }}">Tillbaka till uppgiften</a>
+</div>{% endblock %}

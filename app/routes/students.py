@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.models import (
     Response, Student, Group, Team, 
-    PointSetting, PointTransaction, PointType
+    PointSetting, PointTransaction, PointType, ResponseType, Teacher
 )
 from app.services.auth import generate_code, logout_everywhere, teacher_required
 from app.services.htmx import toast
@@ -94,6 +94,46 @@ def get_activity_counts(students):
         counts[student_id][point_type.name] = count
 
     return counts
+
+def get_pending_questions(students):
+    """Student messages since the latest teacher reply in each thread."""
+    ids = [student.id for student in students]
+    result = {sid: [] for sid in ids}
+    if not ids:
+        return result
+    questions = db.session.scalars(select(Response).where(
+        Response.type == ResponseType.QUESTION,
+        Response.student_id.in_(ids)
+    ).order_by(Response.created_at.desc())).all()
+    if not questions:
+        return result
+    replies = db.session.scalars(select(Response).where(
+        Response.type == ResponseType.ANSWER,
+        Response.parent_response_id.in_([q.id for q in questions])
+    ).order_by(Response.created_at, Response.id)).all()
+    by_question = {}
+    for reply in replies:
+        by_question.setdefault(reply.parent_response_id, []).append(reply)
+    for question in questions:
+        # Only threads assigned to this teacher (or their class) are shown.
+        if question.assignment_id is not None:
+            from app.models import Assignment
+            assignment = db.session.get(Assignment, question.assignment_id)
+            if assignment is None or assignment.author_id != g.user.id:
+                continue
+        elif question.student.group is None or not any(
+            teacher.id == g.user.id for teacher in question.student.group.teachers
+        ):
+            continue
+        pending = 1
+        for reply in by_question.get(question.id, []):
+            if isinstance(reply.author, Teacher):
+                pending = 0
+            elif reply.author_id == question.student_id:
+                pending += 1
+        if pending:
+            result[question.student_id].append(question)
+    return result
 
 def get_selected_students(student_ids):
     """Hämtar valda elever som läraren har tillgång till."""
@@ -191,17 +231,20 @@ def manage():
     groups = get_teacher_groups()
     teams = get_teacher_teams()
     activity_counts = get_activity_counts(students)
+    pending_questions = get_pending_questions(students)
     if request.headers.get("HX-Request"):
         return render_template(
             "students/_students_table.html",
             students=students,
             activity_counts=activity_counts,
+            pending_questions=pending_questions,
             activity_count_period="senaste 24 timmarna"
         )
     return render_template(
         "students/manage.html",
         students=students,
         activity_counts=activity_counts,
+            pending_questions=pending_questions,
         activity_count_period="senaste 24 timmarna",
         groups=groups,
         teams=teams,
@@ -213,6 +256,18 @@ def manage():
 # ---------------------------------------------------------
 # Generera inloggningskod
 # ---------------------------------------------------------
+@students_bp.get("/<int:student_id>/questions")
+@teacher_required
+def student_questions(student_id):
+    student = db.session.scalar(select(Student).where(
+        Student.id == student_id,
+        Student.group.has(Group.teachers.any(id=g.user.id))
+    ))
+    if student is None:
+        abort(404)
+    questions = get_pending_questions([student])[student.id]
+    return render_template("students/questions.html", student=student, questions=questions)
+
 @students_bp.get("/new_code")
 @teacher_required
 def generate_student_code_api():

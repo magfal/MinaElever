@@ -217,6 +217,73 @@ def save_response_images(response):
         response.media.append(media)
 
 
+
+@responses_bp.get("/questions/<int:student_id>/new")
+def new_question(student_id):
+    if not isinstance(g.user, Student) or g.user.id != student_id:
+        abort(403)
+    student = db.session.get(Student, student_id)
+    assignment_id = request.args.get("assignment_id", type=int)
+    parent_id = request.args.get("parent_response_id", type=int)
+    parent = None
+    if assignment_id is not None:
+        parent = db.session.scalar(select(Response).where(
+            Response.id == parent_id, Response.student_id == student_id,
+            Response.assignment_id == assignment_id,
+            Response.type == ResponseType.ASSIGNMENT))
+        if parent is None:
+            abort(403)
+    elif parent_id is not None:
+        abort(400)
+    return render_template("responses/new_question.html", student=student,
+        assignment_id=assignment_id, parent=parent, teams=student.teams)
+
+@responses_bp.get("/questions/<int:student_id>/assignment/<int:assignment_id>/threads/<int:parent_id>")
+def assignment_threads(student_id, assignment_id, parent_id):
+    if not isinstance(g.user, (Student, Teacher)):
+        abort(403)
+    if isinstance(g.user, Student) and g.user.id != student_id:
+        abort(403)
+    parent = db.session.scalar(select(Response).where(
+        Response.id == parent_id, Response.student_id == student_id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT))
+    if parent is None:
+        abort(404)
+    threads = db.session.scalars(select(Response).where(
+        Response.assignment_id == assignment_id,
+        Response.parent_response_id.is_not(None),
+        Response.type == ResponseType.QUESTION).order_by(Response.created_at.desc())).all()
+    visible = [t for t in threads if can_view_question(t, g.user)
+               and t.parent_response_id in db.session.scalars(select(Response.id).where(
+                   Response.assignment_id == assignment_id,
+                   Response.question_id == parent.question_id,
+                   Response.type == ResponseType.ASSIGNMENT)).all()]
+    comments = {t.id: db.session.scalars(select(Response).where(
+        Response.parent_response_id == t.id,
+        Response.type == ResponseType.ANSWER).order_by(Response.created_at)).all()
+        for t in visible}
+    return render_template("responses/assignment_threads.html", student=parent.student,
+        threads=visible, comment_trees={t.id: build_comment_tree(t, comments[t.id]) for t in visible},
+        assignment_id=assignment_id, parent_id=parent_id)
+
+def build_comment_tree(question, comments):
+    """Nested presentation; existing ANSWER rows remain linked to the root QUESTION."""
+    nodes = {c.id: {"comment": c, "children": []} for c in comments}
+    roots = []
+    for c in comments:
+        target = (c.answer or {}).get("reply_to")
+        try:
+            target = int(target)
+        except (TypeError, ValueError):
+            target = question.id
+        if target in nodes and target != c.id:
+            nodes[target]["children"].append(nodes[c.id])
+        else:
+            roots.append(nodes[c.id])
+    return roots
+
+
 @responses_bp.route("/questions/<int:student_id>", methods=["GET", "POST"])
 def question_list(student_id):
     if not isinstance(g.user, (Student, Teacher)):
@@ -241,6 +308,10 @@ def question_list(student_id):
         assignment_id = request.form.get("assignment_id", type=int)
         visibility_value = request.form.get("visibility", "")
         team_id = request.form.get("team_id", type=int)
+        if visibility_value.startswith("TEAM:"):
+            team_id = int(visibility_value.split(":", 1)[1]) if visibility_value.split(":", 1)[1].isdigit() else None
+            visibility_value = "TEAM"
+        parent_id = request.form.get("parent_response_id", type=int)
 
         try:
             visibility = QuestionVisibility[visibility_value]
@@ -261,12 +332,18 @@ def question_list(student_id):
                 abort(403)
 
             if visibility not in (
-                QuestionVisibility.TEACHERS,
-                QuestionVisibility.ASSIGNMENT,
+                QuestionVisibility.TEACHERS, QuestionVisibility.ASSIGNMENT,
+                QuestionVisibility.GROUP, QuestionVisibility.TEAM,
             ):
                 abort(400)
 
-            team_id = None
+            if visibility == QuestionVisibility.GROUP and student.group_id is None:
+                abort(400)
+            if visibility == QuestionVisibility.TEAM and (team_id is None or
+                    not any(t.id == team_id for t in student.teams)):
+                abort(400)
+            if visibility != QuestionVisibility.TEAM:
+                team_id = None
 
         else:
             if visibility not in (
@@ -289,11 +366,20 @@ def question_list(student_id):
 
             else:
                 team_id = None
+        parent = None
+        if parent_id is not None:
+            parent = db.session.scalar(select(Response).where(
+                Response.id == parent_id, Response.student_id == student.id,
+                Response.assignment_id == assignment_id,
+                Response.type == ResponseType.ASSIGNMENT))
+            if parent is None:
+                abort(403)
         now = utc_now()
         question = Response(
             student_id=student.id,
             author_id=g.user.id,
             assignment_id=assignment_id,
+            parent_response_id=parent.id if parent else None,
             team_id=team_id,
             visibility=visibility,
             type=ResponseType.QUESTION,
@@ -322,10 +408,14 @@ def question_list(student_id):
         .order_by(Response.last_activity_at.desc(), Response.created_at.desc())
     ).all()
 
-    visible_questions = [
-        question for question in questions
-        if can_view_question(question, g.user)
-    ]
+    visible_questions = [q for q in questions if can_view_question(q, g.user)]
+    filter_by = request.args.get("filter", "all")
+    if filter_by == "mine":
+        visible_questions = [q for q in visible_questions if q.author_id == g.user.id]
+    elif filter_by == "assignment":
+        visible_questions = [q for q in visible_questions if q.assignment_id is not None]
+    elif filter_by == "open":
+        visible_questions = [q for q in visible_questions if q.assignment_id is None]
 
     assignments = []
     teams = []
@@ -377,6 +467,7 @@ def question_detail(question_id):
         "responses/question.html",
         question=question,
         comments=comments,
+        comment_tree=build_comment_tree(question, comments),
         student=question.student,
     )
 
@@ -396,13 +487,21 @@ def add_question_comment(question_id):
             question_id=question.id,
         ))
 
+    reply_to = request.form.get("reply_to", type=int) or question.id
+    if reply_to != question.id:
+        valid_parent = db.session.scalar(select(Response.id).where(
+            Response.id == reply_to, Response.parent_response_id == question.id,
+            Response.type == ResponseType.ANSWER))
+        if valid_parent is None:
+            abort(400, description="Ogiltig kommentar att svara på.")
+
     comment = Response(
         student_id=question.student_id,
         author_id=g.user.id,
         parent_response_id=question.id,
         type=ResponseType.ANSWER,
         status=ResponseStatus.SAVED,
-        answer={"text": text},
+        answer={"text": text, "reply_to": reply_to},
         submitted_at=utc_now(),
     )
 
@@ -416,10 +515,11 @@ def add_question_comment(question_id):
         db.session.rollback()
         flash(str(exc), "warning")
 
-    return redirect(url_for(
-        "responses.question_detail",
-        question_id=question.id,
-    ))
+    if request.form.get("return_to") == "assignment" and question.assignment_id and question.parent_response_id:
+        return redirect(url_for("responses.assignment_threads",
+            student_id=question.student_id, assignment_id=question.assignment_id,
+            parent_id=question.parent_response_id))
+    return redirect(url_for("responses.question_detail", question_id=question.id))
 
 
 @responses_bp.route(

@@ -4,8 +4,8 @@ from flask import (
     Blueprint, 
     render_template, redirect, url_for, abort, jsonify,
     request, session, g, send_file)
-from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy import select, func
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.models import (
@@ -13,6 +13,7 @@ from app.models import (
     ResponseType, QuestionType, QuestionTemplateLink, ResponseStatus, Media, MediaType, PointSetting, PointTransaction, PointType, AssignmentType
     )
 from app.services.utils import utc_now, save_image
+from app.services.auto_grading import grade_answer
 
 student_bp = Blueprint("student", __name__, url_prefix="/student")
 
@@ -53,51 +54,50 @@ def get_student(student_id):
         return g.user
     abort(403)
 
-def get_active_assignments(student_id):
-    """
-    Hämtar elevens aktiva uppgifter.
-
-    Varje Assignment returneras endast en gång,
-    oavsett hur många frågor den innehåller.
-    """
-
+def get_student_assignments(student_id, category="current"):
     now = utc_now()
+    response_type = ResponseType.PRACTICE if category == "practice" else ResponseType.ASSIGNMENT
+    query = (select(Assignment).join(Response, Response.assignment_id == Assignment.id)
+        .options(joinedload(Assignment.template))
+        .where(Response.student_id == student_id, Response.type == response_type)
+        .distinct())
+    if category == "practice":
+        query = query.where(Assignment.type == AssignmentType.PRACTICE)
+    else:
+        query = query.where(Assignment.type == AssignmentType.SUBMISSION)
+        if category == "previous":
+            query = query.where(Assignment.end_time.is_not(None), Assignment.end_time <= now)
+        else:
+            query = query.where(
+                (Assignment.start_time.is_(None) | (Assignment.start_time <= now)),
+                (Assignment.end_time.is_(None) | (Assignment.end_time > now)))
+    return db.session.scalars(query.order_by(Assignment.id.desc())).all()
 
-    assignments = db.session.scalars(
-        select(Assignment)
-        .join(
-            Response,
-            Response.assignment_id == Assignment.id
-        )
-        .options(
-            joinedload(Assignment.template)
-        )
-        .where(
-            Response.student_id == student_id,
-            Response.type == ResponseType.ASSIGNMENT,
-            Response.status.in_([
-                ResponseStatus.PREPARED,
-                ResponseStatus.SAVED,
-                ResponseStatus.SUBMITTED,
-                ResponseStatus.ASSESSED
-            ]),
-            (
-                Assignment.start_time.is_(None)
-                | (Assignment.start_time <= now)
-            ),
-            (
-                Assignment.end_time.is_(None)
-                | (Assignment.end_time > now)
-            )
-        )
-        .distinct()
-        .order_by(Assignment.end_time)
-    ).all()
+def get_active_assignments(student_id):
+    return get_student_assignments(student_id, "current")
 
-    return assignments
+
+def submitted_assignment_ids(student_id, assignments):
+    ids = [a.id for a in assignments if a.type == AssignmentType.SUBMISSION]
+    if not ids:
+        return set()
+    rows = db.session.execute(select(Response.assignment_id, Response.status).where(
+        Response.student_id == student_id, Response.assignment_id.in_(ids),
+        Response.type == ResponseType.ASSIGNMENT)).all()
+    grouped = {}
+    for assignment_id, status in rows:
+        grouped.setdefault(assignment_id, []).append(status)
+    return {aid for aid, statuses in grouped.items() if statuses and all(
+        status in (ResponseStatus.SUBMITTED, ResponseStatus.ASSESSED) for status in statuses)}
+
 
 def can_edit_assignment(student, assignment, responses):
 
+    from app.services.utils import utcify
+    if assignment.type != AssignmentType.SUBMISSION:
+        return False
+    if assignment.end_time is not None and utcify(assignment.end_time) <= utc_now():
+        return False
     # Uppgiften måste innehålla frågesvar
     if not responses:
         return False
@@ -221,14 +221,35 @@ def questions(student_id):
 
 @student_bp.route("/old_assignments/<int:student_id>")
 def old_assignments(student_id):
-    return redirect(url_for(
-        "student.index")
-    )
+    student = get_student(student_id)
+    assignments = get_student_assignments(student.id, "previous")
+    return render_template("student/dashboard.html", student=student,
+        assignments=assignments, submitted_ids=submitted_assignment_ids(student.id, assignments),
+        previous=True, page_title="Tidigare uppgifter",
+        teacher_view=isinstance(g.user, Teacher))
+
+@student_bp.route("/practice/<int:student_id>")
+def practice(student_id):
+    student = get_student(student_id)
+    assignments = get_student_assignments(student.id, "practice")
+    return render_template("student/practice_list.html", student=student,
+        assignments=assignments, teacher_view=isinstance(g.user, Teacher))
+
 @student_bp.route("/xp/<int:student_id>")
 def xp(student_id):
-    return redirect(url_for(
-        "student.index")
-    )
+    from app.models import StudentBadge, Badge
+    student = get_student(student_id)
+    transactions = db.session.scalars(select(PointTransaction)
+        .options(joinedload(PointTransaction.point_setting))
+        .where(PointTransaction.student_id == student.id)
+        .order_by(PointTransaction.earned_at.desc(), PointTransaction.id.desc())).all()
+    badges = db.session.scalars(select(StudentBadge)
+        .options(joinedload(StudentBadge.badge).joinedload(Badge.point_setting))
+        .where(StudentBadge.student_id == student.id)).all()
+    return render_template("student/progress.html", student=student,
+        transactions=transactions, earned_badges=badges,
+        total_xp=sum(item.xp for item in transactions),
+        teacher_view=isinstance(g.user, Teacher))
 
 @student_bp.route("/assignment/<int:assignment_id>/<int:student_id>")
 def assignment(assignment_id, student_id):
@@ -331,6 +352,18 @@ def assignment(assignment_id, student_id):
         responses
     )
 
+    from app.routes.responses import can_view_question
+    threads = db.session.scalars(select(Response).where(
+        Response.assignment_id == assignment.id,
+        Response.type == ResponseType.QUESTION,
+        Response.parent_response_id.is_not(None))).all()
+    visible_threads = {}
+    answer_question_ids = {r.id: r.question_id for r in responses}
+    for t in threads:
+        if can_view_question(t, g.user) and t.parent_response_id in answer_question_ids:
+            qid = answer_question_ids[t.parent_response_id]
+            visible_threads[qid] = visible_threads.get(qid, 0) + 1
+
     # ----------------------------------------
     # Visa uppgiftssidan
     # ----------------------------------------
@@ -341,6 +374,7 @@ def assignment(assignment_id, student_id):
         student=student,
         questions=questions,
         responses_by_question=responses_by_question,
+        visible_threads=visible_threads,
         saved_answers=saved_answers,
         teacher_view=teacher_view,
         can_edit=can_edit,
@@ -590,12 +624,9 @@ def submit_assignment(assignment_id, student_id):
         abort(404)
     if assignment.type != AssignmentType.SUBMISSION:
         abort(400, description="Övningar lämnas inte in här.")
-
-    from app.services.auto_grading import grade_answer
-    from sqlalchemy.orm import selectinload
-    from sqlalchemy import func
-    from app.services.utils import utc_now
-
+    from app.services.utils import utcify
+    if assignment.end_time is not None and utcify(assignment.end_time) <= utc_now():
+        abort(403, description="Uppgiftens deadline har passerat.")
     try:
         # SQLite kan serialisera skrivningar; FOR UPDATE ger radlås där databasen stöder det.
         responses = db.session.scalars(

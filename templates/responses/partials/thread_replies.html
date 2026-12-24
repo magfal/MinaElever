@@ -1,0 +1,18 @@
+{% macro show_replies(nodes, thread, depth=0, return_to='') %}
+{% for node in nodes %}
+<div class="border-start ps-3 mt-3" style="margin-left:{{ [depth, 5]|min * 8 }}px">
+  <div class="small text-muted">{{ node.comment.author.name }} · {{ node.comment.created_at|local_datetime }}</div>
+  <div style="white-space:pre-wrap">{{ (node.comment.answer or {}).get('text','') }}</div>
+  <button class="btn btn-sm btn-link px-0" data-bs-toggle="collapse" data-bs-target="#reply-{{ node.comment.id }}" type="button">Svara</button>
+  <div class="collapse" id="reply-{{ node.comment.id }}">
+    <form method="post" action="{{ url_for('responses.add_question_comment', question_id=thread.id) }}">
+      <input type="hidden" name="reply_to" value="{{ node.comment.id }}">
+      {% if return_to %}<input type="hidden" name="return_to" value="assignment">{% endif %}
+      <textarea name="text" class="form-control mb-2" rows="2" required maxlength="20000"></textarea>
+      <button class="btn btn-sm btn-primary">Skicka</button>
+    </form>
+  </div>
+  {{ show_replies(node.children, thread, depth+1, return_to) }}
+</div>
+{% endfor %}
+{% endmacro %}

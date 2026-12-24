@@ -19,7 +19,8 @@
                     Aktiv 
                     <i class="bi bi-chevron-expand ms-1"></i>
                 </th>
-                <th class="d-none d-md-table-cell">Studentvy</th>
+                <th>Frågor</th>
+                  <th class="d-none d-md-table-cell">Studentvy</th>
                 <th class="d-none d-md-table-cell">Progression</th>
                 <th>
                     <button
@@ -109,18 +110,27 @@
                     </td>
                     <td>{{ student.name }}</td>
                     <td class="d-none d-md-table-cell">
-                        {% if student.last_response %}
-                            {% set delta = now - student.last_response %}
+                        {% if student.last_seen %}
+                            {% set delta = now - student.last_seen %}
                             {% if delta.days < 1 %}
-                                {{ student.last_response.strftime("%H:%M") }}
+                                {{ student.last_seen.strftime("%H:%M") }}
                             {% elif delta.days < 365 %}
-                                {{ student.last_response.strftime("%d/%m") }}
+                                {{ student.last_seen.strftime("%d/%m") }}
                             {% else %}
                                 Oaktiv
                             {% endif %}
                         {% else %}
                             Aldrig
                         {% endif %}
+                    </td>
+                    <td>
+                        {% set question_count = pending_questions.get(student.id, []) | length %}
+                        <a
+                            href="{{ url_for('students.student_questions', student_id=student.id) }}"
+                            class="btn btn-sm {% if question_count > 0 %}btn-outline-warning{% else %}btn-outline-success{% endif %}"
+                            title="Visa frågor från {{ student.name }}">
+                            Frågor ({{ question_count }})
+                        </a>
                     </td>
                     <td class="d-none d-md-table-cell">
                         <a
@@ -181,7 +191,7 @@
             {% endfor %}
         {% else %}
             <tr>
-                <td colspan="11" class="text-center text-muted">
+                <td colspan="12" class="text-center text-muted">
                     Tom tabell.
                 </td>
             </tr>

@@ -94,6 +94,15 @@
             {% for question in questions %}
                 <div class="card question-cell" id="question-{{ question.id }}">
                     <div class="card-body">
+                        {% set answer_record = responses_by_question.get(question.id) %}
+                        {% if answer_record %}
+                        <div class="d-flex gap-2 mb-3">
+                            {% if not teacher_view %}
+                            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('responses.new_question', student_id=student.id, assignment_id=assignment.id, parent_response_id=answer_record.id) }}">Ställ fråga</a>
+                            {% endif %}
+                            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('responses.assignment_threads', student_id=student.id, assignment_id=assignment.id, parent_id=answer_record.id) }}">Elevfrågor ({{ visible_threads.get(question.id, 0) }})</a>
+                        </div>
+                        {% endif %}
 
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h3 class="h6 mb-0">

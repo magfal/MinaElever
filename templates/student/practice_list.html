@@ -1,0 +1,14 @@
+{% extends "student_base.html" %}
+{% block title %}Övningar - Spåren{% endblock %}
+{% block content %}
+<div class="container-fluid px-3 py-4">
+<h1 class="h4 mb-3">Övningar</h1>
+<p class="text-muted">Dina kortlekar finns kvar för fortsatt träning.</p>
+{% for assignment in assignments %}
+<div class="card mb-3"><div class="card-body">
+<h2 class="h5">{{ assignment.template.title if assignment.template else assignment.label or 'Övning' }}</h2>
+<p class="small text-muted mb-0">Flashcard-träningen är ännu inte aktiverad.</p>
+</div></div>
+{% else %}<div class="alert alert-info">Inga övningar tilldelade.</div>{% endfor %}
+</div>
+{% endblock %}

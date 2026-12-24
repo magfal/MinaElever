@@ -2384,21 +2384,27 @@ def populate_question_answer(question):
     # NUMBER
     # --------------------------------
     elif question_type == QuestionType.NUMBER:
-        value = request.form.get(
-            "correct_number",
-            ""
-        ).strip()
-        if value:
-            try:
-                question.expected_answer = {
-                    "answer": float(value)
-                }
-            except ValueError:
-                raise ValueError(
-                    "Rätt svar måste vara ett tal."
-                )
-        else:
-            question.expected_answer = None
+        value = request.form.get("correct_number", "").strip()
+        mode = request.form.get("number_tolerance_mode", "exact")
+        tolerance_text = request.form.get("number_tolerance_percent", "0").strip() or "0"
+        if mode not in ("exact", "percent"):
+            raise ValueError("Ogiltigt toleransläge.")
+        try:
+            from math import isfinite
+            correct = float(value) if value else None
+            tolerance = float(tolerance_text) if mode == "percent" else 0.0
+            if (correct is not None and not isfinite(correct)) or not isfinite(tolerance):
+                raise ValueError
+            if tolerance < 0 or tolerance > 100:
+                raise ValueError
+            if mode == "percent" and correct == 0:
+                raise ValueError("Procentuell tolerans kan inte användas med facit 0.")
+        except ValueError:
+            raise ValueError("Ange ett giltigt tal och tolerans mellan 0 och 100 procent.")
+        question.expected_answer = ({
+            "answer": correct,
+            "tolerance": {"type": mode, "value": tolerance},
+        } if correct is not None else None)
     # --------------------------------
     # BOOLEAN
     # --------------------------------
@@ -3040,6 +3046,7 @@ def delete_question(question_id):
     return redirect(url_for("questions.manage"))
 
 
+
 ========== FIL: app/routes/responses.py ==========
 from pathlib import Path
 from uuid import uuid4
@@ -3260,6 +3267,73 @@ def save_response_images(response):
         response.media.append(media)
 
 
+
+@responses_bp.get("/questions/<int:student_id>/new")
+def new_question(student_id):
+    if not isinstance(g.user, Student) or g.user.id != student_id:
+        abort(403)
+    student = db.session.get(Student, student_id)
+    assignment_id = request.args.get("assignment_id", type=int)
+    parent_id = request.args.get("parent_response_id", type=int)
+    parent = None
+    if assignment_id is not None:
+        parent = db.session.scalar(select(Response).where(
+            Response.id == parent_id, Response.student_id == student_id,
+            Response.assignment_id == assignment_id,
+            Response.type == ResponseType.ASSIGNMENT))
+        if parent is None:
+            abort(403)
+    elif parent_id is not None:
+        abort(400)
+    return render_template("responses/new_question.html", student=student,
+        assignment_id=assignment_id, parent=parent, teams=student.teams)
+
+@responses_bp.get("/questions/<int:student_id>/assignment/<int:assignment_id>/threads/<int:parent_id>")
+def assignment_threads(student_id, assignment_id, parent_id):
+    if not isinstance(g.user, (Student, Teacher)):
+        abort(403)
+    if isinstance(g.user, Student) and g.user.id != student_id:
+        abort(403)
+    parent = db.session.scalar(select(Response).where(
+        Response.id == parent_id, Response.student_id == student_id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT))
+    if parent is None:
+        abort(404)
+    threads = db.session.scalars(select(Response).where(
+        Response.assignment_id == assignment_id,
+        Response.parent_response_id.is_not(None),
+        Response.type == ResponseType.QUESTION).order_by(Response.created_at.desc())).all()
+    visible = [t for t in threads if can_view_question(t, g.user)
+               and t.parent_response_id in db.session.scalars(select(Response.id).where(
+                   Response.assignment_id == assignment_id,
+                   Response.question_id == parent.question_id,
+                   Response.type == ResponseType.ASSIGNMENT)).all()]
+    comments = {t.id: db.session.scalars(select(Response).where(
+        Response.parent_response_id == t.id,
+        Response.type == ResponseType.ANSWER).order_by(Response.created_at)).all()
+        for t in visible}
+    return render_template("responses/assignment_threads.html", student=parent.student,
+        threads=visible, comment_trees={t.id: build_comment_tree(t, comments[t.id]) for t in visible},
+        assignment_id=assignment_id, parent_id=parent_id)
+
+def build_comment_tree(question, comments):
+    """Nested presentation; existing ANSWER rows remain linked to the root QUESTION."""
+    nodes = {c.id: {"comment": c, "children": []} for c in comments}
+    roots = []
+    for c in comments:
+        target = (c.answer or {}).get("reply_to")
+        try:
+            target = int(target)
+        except (TypeError, ValueError):
+            target = question.id
+        if target in nodes and target != c.id:
+            nodes[target]["children"].append(nodes[c.id])
+        else:
+            roots.append(nodes[c.id])
+    return roots
+
+
 @responses_bp.route("/questions/<int:student_id>", methods=["GET", "POST"])
 def question_list(student_id):
     if not isinstance(g.user, (Student, Teacher)):
@@ -3284,6 +3358,10 @@ def question_list(student_id):
         assignment_id = request.form.get("assignment_id", type=int)
         visibility_value = request.form.get("visibility", "")
         team_id = request.form.get("team_id", type=int)
+        if visibility_value.startswith("TEAM:"):
+            team_id = int(visibility_value.split(":", 1)[1]) if visibility_value.split(":", 1)[1].isdigit() else None
+            visibility_value = "TEAM"
+        parent_id = request.form.get("parent_response_id", type=int)
 
         try:
             visibility = QuestionVisibility[visibility_value]
@@ -3304,12 +3382,18 @@ def question_list(student_id):
                 abort(403)
 
             if visibility not in (
-                QuestionVisibility.TEACHERS,
-                QuestionVisibility.ASSIGNMENT,
+                QuestionVisibility.TEACHERS, QuestionVisibility.ASSIGNMENT,
+                QuestionVisibility.GROUP, QuestionVisibility.TEAM,
             ):
                 abort(400)
 
-            team_id = None
+            if visibility == QuestionVisibility.GROUP and student.group_id is None:
+                abort(400)
+            if visibility == QuestionVisibility.TEAM and (team_id is None or
+                    not any(t.id == team_id for t in student.teams)):
+                abort(400)
+            if visibility != QuestionVisibility.TEAM:
+                team_id = None
 
         else:
             if visibility not in (
@@ -3332,11 +3416,20 @@ def question_list(student_id):
 
             else:
                 team_id = None
+        parent = None
+        if parent_id is not None:
+            parent = db.session.scalar(select(Response).where(
+                Response.id == parent_id, Response.student_id == student.id,
+                Response.assignment_id == assignment_id,
+                Response.type == ResponseType.ASSIGNMENT))
+            if parent is None:
+                abort(403)
         now = utc_now()
         question = Response(
             student_id=student.id,
             author_id=g.user.id,
             assignment_id=assignment_id,
+            parent_response_id=parent.id if parent else None,
             team_id=team_id,
             visibility=visibility,
             type=ResponseType.QUESTION,
@@ -3365,10 +3458,14 @@ def question_list(student_id):
         .order_by(Response.last_activity_at.desc(), Response.created_at.desc())
     ).all()
 
-    visible_questions = [
-        question for question in questions
-        if can_view_question(question, g.user)
-    ]
+    visible_questions = [q for q in questions if can_view_question(q, g.user)]
+    filter_by = request.args.get("filter", "all")
+    if filter_by == "mine":
+        visible_questions = [q for q in visible_questions if q.author_id == g.user.id]
+    elif filter_by == "assignment":
+        visible_questions = [q for q in visible_questions if q.assignment_id is not None]
+    elif filter_by == "open":
+        visible_questions = [q for q in visible_questions if q.assignment_id is None]
 
     assignments = []
     teams = []
@@ -3420,6 +3517,7 @@ def question_detail(question_id):
         "responses/question.html",
         question=question,
         comments=comments,
+        comment_tree=build_comment_tree(question, comments),
         student=question.student,
     )
 
@@ -3439,13 +3537,21 @@ def add_question_comment(question_id):
             question_id=question.id,
         ))
 
+    reply_to = request.form.get("reply_to", type=int) or question.id
+    if reply_to != question.id:
+        valid_parent = db.session.scalar(select(Response.id).where(
+            Response.id == reply_to, Response.parent_response_id == question.id,
+            Response.type == ResponseType.ANSWER))
+        if valid_parent is None:
+            abort(400, description="Ogiltig kommentar att svara på.")
+
     comment = Response(
         student_id=question.student_id,
         author_id=g.user.id,
         parent_response_id=question.id,
         type=ResponseType.ANSWER,
         status=ResponseStatus.SAVED,
-        answer={"text": text},
+        answer={"text": text, "reply_to": reply_to},
         submitted_at=utc_now(),
     )
 
@@ -3459,10 +3565,11 @@ def add_question_comment(question_id):
         db.session.rollback()
         flash(str(exc), "warning")
 
-    return redirect(url_for(
-        "responses.question_detail",
-        question_id=question.id,
-    ))
+    if request.form.get("return_to") == "assignment" and question.assignment_id and question.parent_response_id:
+        return redirect(url_for("responses.assignment_threads",
+            student_id=question.student_id, assignment_id=question.assignment_id,
+            parent_id=question.parent_response_id))
+    return redirect(url_for("responses.question_detail", question_id=question.id))
 
 
 @responses_bp.route(
@@ -3507,6 +3614,7 @@ def question_image(question_id, media_id):
     return send_file(filepath, mimetype=media.mime_type)
 
 
+
 ========== FIL: app/routes/statistics.py ==========
 from flask import Blueprint
 from app.services.auth import teacher_required
@@ -3525,16 +3633,16 @@ from flask import Blueprint
 from flask import (
     Blueprint, 
     render_template, redirect, url_for, abort, jsonify,
-    request, session, g)
+    request, session, g, send_file)
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.models import (
     Question, Assignment, Response, Teacher, Student,
-    ResponseType, QuestionType, QuestionTemplateLink, ResponseStatus
+    ResponseType, QuestionType, QuestionTemplateLink, ResponseStatus, Media, MediaType, PointSetting, PointTransaction, PointType, AssignmentType
     )
-from app.services.utils import utc_now
+from app.services.utils import utc_now, save_image
 
 student_bp = Blueprint("student", __name__, url_prefix="/student")
 
@@ -3575,49 +3683,50 @@ def get_student(student_id):
         return g.user
     abort(403)
 
-def get_active_assignments(student_id):
-    """
-    Hämtar elevens aktiva uppgifter.
-
-    Varje Assignment returneras endast en gång,
-    oavsett hur många frågor den innehåller.
-    """
-
+def get_student_assignments(student_id, category="current"):
     now = utc_now()
+    response_type = ResponseType.PRACTICE if category == "practice" else ResponseType.ASSIGNMENT
+    query = (select(Assignment).join(Response, Response.assignment_id == Assignment.id)
+        .options(joinedload(Assignment.template))
+        .where(Response.student_id == student_id, Response.type == response_type)
+        .distinct())
+    if category == "practice":
+        query = query.where(Assignment.type == AssignmentType.PRACTICE)
+    else:
+        query = query.where(Assignment.type == AssignmentType.SUBMISSION)
+        if category == "previous":
+            query = query.where(Assignment.end_time.is_not(None), Assignment.end_time <= now)
+        else:
+            query = query.where(
+                (Assignment.start_time.is_(None) | (Assignment.start_time <= now)),
+                (Assignment.end_time.is_(None) | (Assignment.end_time > now)))
+    return db.session.scalars(query.order_by(Assignment.id.desc())).all()
 
-    assignments = db.session.scalars(
-        select(Assignment)
-        .join(
-            Response,
-            Response.assignment_id == Assignment.id
-        )
-        .options(
-            joinedload(Assignment.template)
-        )
-        .where(
-            Response.student_id == student_id,
-            Response.type == ResponseType.ASSIGNMENT,
-            Response.status.in_([
-                ResponseStatus.PREPARED,
-                ResponseStatus.SAVED
-            ]),
-            (
-                Assignment.start_time.is_(None)
-                | (Assignment.start_time <= now)
-            ),
-            (
-                Assignment.end_time.is_(None)
-                | (Assignment.end_time > now)
-            )
-        )
-        .distinct()
-        .order_by(Assignment.end_time)
-    ).all()
+def get_active_assignments(student_id):
+    return get_student_assignments(student_id, "current")
 
-    return assignments
+
+def submitted_assignment_ids(student_id, assignments):
+    ids = [a.id for a in assignments if a.type == AssignmentType.SUBMISSION]
+    if not ids:
+        return set()
+    rows = db.session.execute(select(Response.assignment_id, Response.status).where(
+        Response.student_id == student_id, Response.assignment_id.in_(ids),
+        Response.type == ResponseType.ASSIGNMENT)).all()
+    grouped = {}
+    for assignment_id, status in rows:
+        grouped.setdefault(assignment_id, []).append(status)
+    return {aid for aid, statuses in grouped.items() if statuses and all(
+        status in (ResponseStatus.SUBMITTED, ResponseStatus.ASSESSED) for status in statuses)}
+
 
 def can_edit_assignment(student, assignment, responses):
 
+    from app.services.utils import utcify
+    if assignment.type != AssignmentType.SUBMISSION:
+        return False
+    if assignment.end_time is not None and utcify(assignment.end_time) <= utc_now():
+        return False
     # Uppgiften måste innehålla frågesvar
     if not responses:
         return False
@@ -3713,11 +3822,24 @@ def student_view(student_id):
     student = get_student(student_id)
     teacher_view = isinstance(g.user, Teacher)
     assignments = get_active_assignments(student.id)
+    # En inlämning räknas som klar först när samtliga frågesvar är inlämnade.
+    submitted_ids = set()
+    for item in assignments:
+        if item.type == AssignmentType.SUBMISSION:
+            statuses = db.session.scalars(select(Response.status).where(
+                Response.student_id == student.id,
+                Response.assignment_id == item.id,
+                Response.type == ResponseType.ASSIGNMENT
+            )).all()
+            if statuses and all(status in (ResponseStatus.SUBMITTED, ResponseStatus.ASSESSED) for status in statuses):
+                submitted_ids.add(item.id)
     return render_template(
         "student/dashboard.html",
         student=student,
         assignments=assignments,
-        teacher_view=teacher_view
+        submitted_ids=submitted_ids,
+        teacher_view=teacher_view,
+        csrf_token=get_autosave_csrf_token()
     )
 
 @student_bp.route("/questions/<int:student_id>")
@@ -3728,14 +3850,35 @@ def questions(student_id):
 
 @student_bp.route("/old_assignments/<int:student_id>")
 def old_assignments(student_id):
-    return redirect(url_for(
-        "student.index")
-    )
+    student = get_student(student_id)
+    assignments = get_student_assignments(student.id, "previous")
+    return render_template("student/dashboard.html", student=student,
+        assignments=assignments, submitted_ids=submitted_assignment_ids(student.id, assignments),
+        previous=True, page_title="Tidigare uppgifter",
+        teacher_view=isinstance(g.user, Teacher))
+
+@student_bp.route("/practice/<int:student_id>")
+def practice(student_id):
+    student = get_student(student_id)
+    assignments = get_student_assignments(student.id, "practice")
+    return render_template("student/practice_list.html", student=student,
+        assignments=assignments, teacher_view=isinstance(g.user, Teacher))
+
 @student_bp.route("/xp/<int:student_id>")
 def xp(student_id):
-    return redirect(url_for(
-        "student.index")
-    )
+    from app.models import StudentBadge, Badge
+    student = get_student(student_id)
+    transactions = db.session.scalars(select(PointTransaction)
+        .options(joinedload(PointTransaction.point_setting))
+        .where(PointTransaction.student_id == student.id)
+        .order_by(PointTransaction.earned_at.desc(), PointTransaction.id.desc())).all()
+    badges = db.session.scalars(select(StudentBadge)
+        .options(joinedload(StudentBadge.badge).joinedload(Badge.point_setting))
+        .where(StudentBadge.student_id == student.id)).all()
+    return render_template("student/progress.html", student=student,
+        transactions=transactions, earned_badges=badges,
+        total_xp=sum(item.xp for item in transactions),
+        teacher_view=isinstance(g.user, Teacher))
 
 @student_bp.route("/assignment/<int:assignment_id>/<int:student_id>")
 def assignment(assignment_id, student_id):
@@ -3838,6 +3981,18 @@ def assignment(assignment_id, student_id):
         responses
     )
 
+    from app.routes.responses import can_view_question
+    threads = db.session.scalars(select(Response).where(
+        Response.assignment_id == assignment.id,
+        Response.type == ResponseType.QUESTION,
+        Response.parent_response_id.is_not(None))).all()
+    visible_threads = {}
+    answer_question_ids = {r.id: r.question_id for r in responses}
+    for t in threads:
+        if can_view_question(t, g.user) and t.parent_response_id in answer_question_ids:
+            qid = answer_question_ids[t.parent_response_id]
+            visible_threads[qid] = visible_threads.get(qid, 0) + 1
+
     # ----------------------------------------
     # Visa uppgiftssidan
     # ----------------------------------------
@@ -3848,6 +4003,7 @@ def assignment(assignment_id, student_id):
         student=student,
         questions=questions,
         responses_by_question=responses_by_question,
+        visible_threads=visible_threads,
         saved_answers=saved_answers,
         teacher_view=teacher_view,
         can_edit=can_edit,
@@ -3895,27 +4051,53 @@ def save_assignment_answer(assignment_id, student_id):
     )
     if question_id is None:
         abort(400)
-    answer = request.form.get("answer", "")
-    # Begränsa svarslängden
-    if len(answer) > 20000:
+    raw_answer = request.form.get("answer", "")
+    if len(raw_answer) > 20000:
         return "Svaret är för långt.", 400
     # 7. Kontrollera att frågan tillhör uppgiften
-    question = db.session.scalar(
-        select(Question)
-        .join(
-            QuestionTemplateLink,
-            QuestionTemplateLink.question_id == Question.id
+    if assignment.template_id is not None:
+        question = db.session.scalar(
+            select(Question)
+            .join(QuestionTemplateLink, QuestionTemplateLink.question_id == Question.id)
+            .where(
+                Question.id == question_id,
+                QuestionTemplateLink.template_id == assignment.template_id
+            )
         )
-        .where(
-            Question.id == question_id,
-            QuestionTemplateLink.template_id == assignment.template_id
-        )
-    )
+    elif assignment.question_id == question_id:
+        question = db.session.get(Question, question_id)
+    else:
+        question = None
     if question is None:
         abort(404)
-    # Denna första version hanterar textfrågor
-    if question.question_type.name != "TEXT":
-        return "Frågetypen stöds inte ännu.", 400
+    # Normalisera inkommande formulärvärde till rätt JSON-typ.
+    kind = question.question_type
+    try:
+        if kind == QuestionType.TEXT:
+            answer = raw_answer
+        elif kind in (QuestionType.NUMBER, QuestionType.SLIDER):
+            import math
+            answer = None if raw_answer == "" else float(raw_answer.replace(",", "."))
+            if answer is not None and not math.isfinite(answer):
+                return "Ogiltigt tal.", 400
+        elif kind == QuestionType.BOOLEAN:
+            answer = None if raw_answer == "" else raw_answer == "true"
+            if raw_answer not in ("", "true", "false"):
+                return "Ogiltigt val.", 400
+        elif kind == QuestionType.DATE:
+            answer = raw_answer or None
+        elif kind == QuestionType.SINGLE_CHOICE:
+            answer = int(raw_answer) if raw_answer else None
+        elif kind == QuestionType.MULTIPLE_CHOICE:
+            answer = [int(value) for value in request.form.getlist("answer")]
+        elif kind == QuestionType.FILE_UPLOAD:
+            return "Använd bilduppladdningen för den här frågan.", 400
+        else:
+            return "Frågetypen stöds inte.", 400
+    except ValueError:
+        return "Ogiltigt svarsvärde.", 400
+    if not validate_answer(question, answer):
+        return "Svaret passar inte frågetypen.", 400
     # 8. Hämta befintligt svar
     response = db.session.scalar(
         select(Response)
@@ -3948,6 +4130,190 @@ def save_assignment_answer(assignment_id, student_id):
         "student/partials/save_status.html",
         saved_at=now
     )
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/image")
+def upload_assignment_image(assignment_id, student_id):
+    if not validate_autosave_csrf():
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    responses = db.session.scalars(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT
+    )).all()
+    if not can_edit_assignment(student, assignment, responses):
+        abort(403)
+    question_id = request.form.get("question_id", type=int)
+    response = next((item for item in responses if item.question_id == question_id), None)
+    if response is None:
+        abort(404)
+    if len(response.media) >= 4:
+        return "Högst fyra bilder per svar.", 400
+    file = request.files.get("image")
+    if file is None or not file.filename:
+        return "Välj en bild.", 400
+    if file.mimetype not in ("image/png", "image/jpeg", "image/webp"):
+        return "Endast PNG, JPEG och WebP stöds.", 400
+    file.stream.seek(0, 2)
+    size = file.stream.tell()
+    file.stream.seek(0)
+    if size > 25 * 1024 * 1024:
+        return "Originalbilden får vara högst 25 MB.", 400
+    try:
+        metadata = save_image(file, subfolder="student_answers")
+    except (ValueError, OSError) as exc:
+        return str(exc), 400
+    if metadata is None:
+        return "Ingen bild kunde sparas.", 400
+    media = Media(**metadata, media_type=MediaType.IMAGE)
+    response.media.append(media)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        from pathlib import Path
+        Path(metadata["filepath"]).unlink(missing_ok=True)
+        return "Bilden kunde inte registreras.", 500
+    return redirect(url_for("student.assignment", assignment_id=assignment_id, student_id=student_id) + "#question-" + str(question_id), code=303)
+
+
+@student_bp.get("/assignment/<int:assignment_id>/<int:student_id>/image/<int:media_id>")
+def assignment_image(assignment_id, student_id, media_id):
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    response = db.session.scalar(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT,
+        Response.media.any(Media.id == media_id)
+    ))
+    if response is None:
+        abort(404)
+    media = db.session.get(Media, media_id)
+    if media is None or media.media_type != MediaType.IMAGE:
+        abort(404)
+    return send_file(media.filepath, mimetype=media.mime_type)
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/image/<int:media_id>/delete")
+def delete_assignment_image(assignment_id, student_id, media_id):
+    if not validate_autosave_csrf():
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    responses = db.session.scalars(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT
+    )).all()
+    if not can_edit_assignment(student, assignment, responses):
+        abort(403)
+    question_id = request.form.get("question_id", type=int)
+    response = next((item for item in responses if item.question_id == question_id), None)
+    if response is None:
+        abort(404)
+    media = next((item for item in response.media if item.id == media_id), None)
+    if media is None:
+        abort(404)
+    response.media.remove(media)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        return "Kunde inte ta bort bilagan.", 500
+    # Ta endast bort kopplingen. En Media-post kan återanvändas;
+    # fysisk rensning görs separat när inga referenser återstår.
+    return redirect(url_for("student.assignment", assignment_id=assignment_id, student_id=student_id) + "#question-" + str(question_id), code=303)
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/submit")
+def submit_assignment(assignment_id, student_id):
+    """Lås elevens svar och registrera automatiskt förtjänade XP."""
+    if not validate_autosave_csrf():
+        abort(403)
+    if not isinstance(g.user, Student) or g.user.id != student_id:
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if assignment.type != AssignmentType.SUBMISSION:
+        abort(400, description="Övningar lämnas inte in här.")
+    from app.services.utils import utcify
+    if assignment.end_time is not None and utcify(assignment.end_time) <= utc_now():
+        abort(403, description="Uppgiftens deadline har passerat.")
+
+    from app.services.auto_grading import grade_answer
+    from sqlalchemy.orm import selectinload
+    from sqlalchemy import func
+    from app.services.utils import utc_now
+
+    try:
+        # SQLite kan serialisera skrivningar; FOR UPDATE ger radlås där databasen stöder det.
+        responses = db.session.scalars(
+            select(Response)
+            .options(selectinload(Response.question).selectinload(Question.choices))
+            .where(
+                Response.student_id == student.id,
+                Response.assignment_id == assignment.id,
+                Response.type == ResponseType.ASSIGNMENT
+            ).with_for_update()
+        ).all()
+        if not responses:
+            abort(404)
+        if all(r.status == ResponseStatus.SUBMITTED for r in responses):
+            from flask import flash
+            flash("Uppgiften är redan inlämnad.", "info")
+            return redirect(url_for("student.student_view", student_id=student.id), code=303)
+        if not all(r.status in (ResponseStatus.PREPARED, ResponseStatus.SAVED) for r in responses):
+            abort(409, description="Uppgiften har redan behandlats.")
+
+        setting = db.session.scalar(select(PointSetting).where(PointSetting.point_type == PointType.CORRECT_ANSWER))
+        if setting is None:
+            abort(503, description="Spelregeln för rätt svar saknas.")
+        now = utc_now()
+        for response in responses:
+            if grade_answer(response.question, response.answer) is True:
+                already = db.session.scalar(
+                    select(PointTransaction.id)
+                    .join(PointTransaction.point_setting)
+                    .where(PointTransaction.response_id == response.id,
+                           PointSetting.point_type == PointType.CORRECT_ANSWER)
+                    .limit(1)
+                )
+                if already is None:
+                    db.session.add(PointTransaction(
+                        student_id=student.id,
+                        response=response,
+                        point_setting=setting,
+                        xp=setting.xp,
+                        earned_at=now
+                    ))
+            response.status = ResponseStatus.SUBMITTED
+            response.submitted_at = now
+            response.last_activity_at = now
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    from flask import flash
+    flash("Uppgiften har lämnats in. Eventuella XP har registrerats!", "success")
+    return redirect(url_for("student.student_view", student_id=student.id), code=303)
+
 
 
 ========== FIL: app/routes/students.py ==========
@@ -5546,11 +5912,56 @@ def create_remember_token(user):
         last_used=datetime.now(timezone.utc),
         expires_at=datetime.now(timezone.utc) + timedelta(days=180),
         ip_address=request.remote_addr,
-        device=request.headers.get("User-Agent")
+        user_agent=request.headers.get("User-Agent", "")[:300]
     )
     db.session.add(remember)
     db.session.commit()
     return remember, token
+
+
+
+
+
+========== FIL: app/services/auto_grading.py ==========
+"""Ren automatisk rättning. Anropas vid inlämning, aldrig vid autosparning."""
+from math import isclose, isfinite
+from app.models import QuestionType
+
+
+def grade_answer(question, answer):
+    """Returnerar True/False, eller None om manuell rättning behövs."""
+    expected = question.expected_answer or {}
+    kind = question.question_type
+    if kind == QuestionType.NUMBER:
+        correct = expected.get("answer")
+        if correct is None or isinstance(answer, bool) or not isinstance(answer, (int, float)):
+            return None if correct is None else False
+        if not isfinite(answer):
+            return False
+        tolerance = expected.get("tolerance") or {"type": "exact", "value": 0}
+        if tolerance.get("type") == "percent":
+            percent = float(tolerance.get("value", 0))
+            if not 0 <= percent <= 100:
+                return None
+            return abs(answer - correct) <= abs(correct) * percent / 100 + 1e-9
+        return isclose(answer, correct, rel_tol=0, abs_tol=1e-9)
+    if kind == QuestionType.BOOLEAN:
+        return answer == expected["answer"] if "answer" in expected else None
+    if kind == QuestionType.DATE:
+        return answer == expected["answer"] if "answer" in expected else None
+    if kind == QuestionType.SLIDER:
+        return answer == expected["answer"] if "answer" in expected else None
+    if kind == QuestionType.SINGLE_CHOICE:
+        correct_ids = {choice.id for choice in question.choices if choice.is_correct}
+        return answer in correct_ids if correct_ids else None
+    if kind == QuestionType.MULTIPLE_CHOICE:
+        correct_ids = {choice.id for choice in question.choices if choice.is_correct}
+        return set(answer or []) == correct_ids if correct_ids else None
+    if kind == QuestionType.TEXT:
+        allowed = expected.get("answers") or []
+        return str(answer or "").strip().casefold() in {str(x).strip().casefold() for x in allowed} if allowed else None
+    return None
+
 
 
 ========== FIL: app/services/gamification.py ==========
@@ -5736,7 +6147,7 @@ def save_image(file, subfolder="questions"):
     if image.mode not in ("RGB", "RGBA"):
         image = image.convert("RGB")
 
-    max_size = 1600
+    max_size = 2000
     image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
 
     upload_dir = Path(current_app.config["UPLOAD_FOLDER"]) / subfolder
@@ -5746,7 +6157,7 @@ def save_image(file, subfolder="questions"):
     storage_name = f"{uuid.uuid4().hex}.webp"
     filepath = upload_dir / storage_name
 
-    image.save(filepath, "WEBP", quality=82, method=6)
+    image.save(filepath, "WEBP", quality=75, method=6)
 
     return {
         "name": original_name,
@@ -5754,6 +6165,7 @@ def save_image(file, subfolder="questions"):
         "mime_type": "image/webp",
         "size_bytes": filepath.stat().st_size,
     }
+
 
 
 ========== FIL: run.py ==========
@@ -21991,6 +22403,19 @@ Ny uppgift
                                     class="form-control"
                                     x-model="numberAnswer">
                             </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label" for="numberToleranceMode">Bedömning</label>
+                                <select class="form-select" id="numberToleranceMode" name="number_tolerance_mode">
+                                    <option value="exact" {% if not question or not question.expected_answer or (question.expected_answer.get('tolerance') or {}).get('type', 'exact') == 'exact' %}selected{% endif %}>Exakt svar</option>
+                                    <option value="percent" {% if question and question.expected_answer and (question.expected_answer.get('tolerance') or {}).get('type') == 'percent' %}selected{% endif %}>Procentuell tolerans</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label" for="numberTolerancePercent">Tolerans (%)</label>
+                                <input type="number" class="form-control" id="numberTolerancePercent"
+                                       name="number_tolerance_percent" min="0" max="100" step="any"
+                                       value="{{ (question.expected_answer.get('tolerance') or {}).get('value', 0) if question and question.expected_answer else 0 }}">
+                            </div>
                         </div>
                     </template>
 
@@ -22246,6 +22671,9 @@ Ny uppgift
 {% endblock %}
 
 
+
+
+
 ========== FIL: templates/responses/add_observation.html ==========
 {% extends "base.html" %}
 
@@ -22490,67 +22918,9 @@ Spara
         </div>
     </article>
 
-    <!-- Kommentarer -->
-    <h2 class="h5 mb-3">
-        Kommentarer ({{ comments|length }})
-    </h2>
-
-    {% if comments %}
-        <div class="d-flex flex-column gap-3 mb-4">
-            {% for comment in comments %}
-                <article class="card border-0 shadow-sm">
-                    <div class="card-body">
-                        <div class="d-flex justify-content-between
-                                    align-items-start gap-3 mb-2">
-                            <div class="fw-semibold">
-                                {{ comment.author.name }}
-                            </div>
-                            <small class="text-secondary">
-                                {{ comment.created_at.strftime(
-                                    "%Y-%m-%d %H:%M"
-                                ) }}
-                            </small>
-                        </div>
-
-                        <div class="question-text">
-                            {{ comment.answer.get("text", "") }}
-                        </div>
-
-                        {% if comment.media %}
-                            <div class="row g-3 mt-2">
-                                {% for media in comment.media %}
-                                    <div class="col-6 col-md-4 col-lg-3">
-                                        <a
-                                            href="{{ url_for(
-                                                'responses.question_image',
-                                                question_id=question.id,
-                                                media_id=media.id
-                                            ) }}"
-                                            target="_blank"
-                                        >
-                                            <img
-                                                src="{{ url_for(
-                                                    'responses.question_image',
-                                                    question_id=question.id,
-                                                    media_id=media.id
-                                                ) }}"
-                                                class="img-fluid rounded"
-                                                alt="Bifogad bild"
-                                            >
-                                        </a>
-                                    </div>
-                                {% endfor %}
-                            </div>
-                        {% endif %}
-                    </div>
-                </article>
-            {% endfor %}
-        </div>
-    {% else %}
-        <p class="text-secondary mb-4">
-            Ingen har kommenterat ännu.
-        </p>
-    {% endif %}
+    {% from "responses/partials/thread_replies.html" import show_replies with context %}
+    <h2 class="h5">Kommentarer</h2>
+    {{ show_replies(comment_tree, question) }}
 
     <!-- Ny kommentar -->
     <div class="card border-0 shadow-sm">
@@ -22612,6 +22982,7 @@ Spara
 {% endblock %}
 
 
+
 ========== FIL: templates/responses/questions.html ==========
 {% extends "student_base.html" %}
 
@@ -22631,114 +23002,12 @@ Spara
         <div class="card-body">
             <h2 class="h5 mb-3">Ställ en fråga</h2>
 
-            <form
-                method="post"
-                enctype="multipart/form-data"
-            >
-                <div class="mb-3">
-                    <label for="questionText" class="form-label">
-                        Din fråga
-                    </label>
-                    <textarea
-                        class="form-control"
-                        id="questionText"
-                        name="text"
-                        rows="4"
-                        required
-                        placeholder="Skriv din fråga här..."
-                    ></textarea>
-                </div>
-
-                <div class="mb-3">
-                    <label for="assignmentId" class="form-label">
-                        Gäller frågan en uppgift?
-                    </label>
-                    <select
-                        class="form-select"
-                        id="assignmentId"
-                        name="assignment_id"
-                    >
-                        <option value="">Allmän fråga</option>
-                        {% for assignment in assignments %}
-                            <option value="{{ assignment.id }}">
-                                {{ assignment.template.title }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                    <div class="form-text">
-                        Välj en uppgift om frågan gäller något i den.
-                    </div>
-                </div>
-
-                <div class="mb-3">
-                    <label for="visibility" class="form-label">
-                        Vem ska kunna se frågan?
-                    </label>
-                    <select
-                        class="form-select"
-                        id="visibility"
-                        name="visibility"
-                        required
-                    >
-                        <option value="TEACHERS">Bara lärare</option>
-                        <option value="ASSIGNMENT">
-                            Alla med samma uppgift
-                        </option>
-                        <option value="GROUP">Hela klassen</option>
-                        <option value="TEAM">Ett team</option>
-                    </select>
-                    <div class="form-text">
-                        För en uppgiftsfråga väljer du
-                        "Alla med samma uppgift" eller "Bara lärare".
-                        För en allmän fråga väljer du klass, team
-                        eller bara lärare.
-                    </div>
-                </div>
-
-                {% if teams %}
-                <div class="mb-3">
-                    <label for="teamId" class="form-label">
-                        Team
-                    </label>
-                    <select
-                        class="form-select"
-                        id="teamId"
-                        name="team_id"
-                    >
-                        <option value="">Välj team</option>
-                        {% for team in teams %}
-                            <option value="{{ team.id }}">
-                                {{ team.name }}
-                            </option>
-                        {% endfor %}
-                    </select>
-                    <div class="form-text">
-                        Används när du väljer "Ett team".
-                    </div>
-                </div>
-                {% endif %}
-
-                <div class="mb-3">
-                    <label for="questionImages" class="form-label">
-                        Bifoga bilder
-                    </label>
-                    <input
-                        class="form-control"
-                        type="file"
-                        id="questionImages"
-                        name="images"
-                        accept="image/*"
-                        multiple
-                    >
-                    <div class="form-text">
-                        Du kan bifoga högst 4 bilder.
-                    </div>
-                </div>
-
-                <button type="submit" class="btn btn-success">
-                    Skicka fråga
-                </button>
-            </form>
+            <div class="d-flex flex-wrap gap-2 mb-3">
+<a class="btn btn-primary" href="{{ url_for('responses.new_question', student_id=student.id) }}">Ställ fråga</a>
+{% for key,label in [('all','Alla'),('mine','Mina frågor'),('assignment','Uppgiftsfrågor'),('open','Öppna frågor')] %}
+<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('responses.question_list', student_id=student.id, filter=key) }}">{{ label }}</a>
+{% endfor %}
+</div>
         </div>
     </div>
     {% endif %}
@@ -22809,11 +23078,12 @@ Spara
 {% endblock %}
 
 
+
 ========== FIL: templates/student/assignment.html ==========
 {% extends "student_base.html" %}
 
 {% block title %}
-    {{ assignment.label or assignment.template.title }}
+    {{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}
 {% endblock %}
 
 {% block content %}
@@ -22826,10 +23096,10 @@ Spara
                 <i class="bi bi-arrow-left"></i> Tillbaka till översikten
             </a>
             <h1 class="h3 mt-2 mb-1">
-                {{ assignment.label or assignment.template.title }}
+                {{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}
             </h1>
 
-            {% if assignment.template.description %}
+            {% if assignment.template and assignment.template.description %}
                 <p class="text-muted mb-0">
                     {{ assignment.template.description }}
                 </p>
@@ -22868,8 +23138,8 @@ Spara
                                 Pågående
                             </span>
                         {% else %}
-                            <span class="badge text-bg-success">
-                                Inlämnad
+                            <span class="badge text-bg-secondary">
+                                Ej redigerbar
                             </span>
                         {% endif %}
                     </div>
@@ -22877,6 +23147,21 @@ Spara
             </div>
         </div>
     </div>
+
+    {% if assignment.type.name == 'SUBMISSION' %}
+        {% if can_edit and not teacher_view %}
+            <form method="post"
+                  action="{{ url_for('student.submit_assignment', assignment_id=assignment.id, student_id=student.id) }}"
+                  onsubmit="return confirm('Lämna in uppgiften? Svaren låses och kan inte ändras efteråt.');"
+                  class="mb-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-primary">Lämna in uppgift</button>
+                <div class="small text-muted mt-1">Kontrollera att autosparningen är klar innan du lämnar in.</div>
+            </form>
+        {% elif not can_edit %}
+            <div class="alert alert-secondary">Uppgiften är inte redigerbar. Om den är inlämnad är svaren låsta.</div>
+        {% endif %}
+    {% endif %}
 
     <!-- Frågor -->
     {% if questions %}
@@ -22889,8 +23174,17 @@ Spara
 
         <div class="d-flex flex-column gap-3">
             {% for question in questions %}
-                <div class="card question-cell">
+                <div class="card question-cell" id="question-{{ question.id }}">
                     <div class="card-body">
+                        {% set answer_record = responses_by_question.get(question.id) %}
+                        {% if answer_record %}
+                        <div class="d-flex gap-2 mb-3">
+                            {% if not teacher_view %}
+                            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('responses.new_question', student_id=student.id, assignment_id=assignment.id, parent_response_id=answer_record.id) }}">Ställ fråga</a>
+                            {% endif %}
+                            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('responses.assignment_threads', student_id=student.id, assignment_id=assignment.id, parent_id=answer_record.id) }}">Elevfrågor ({{ visible_threads.get(question.id, 0) }})</a>
+                        </div>
+                        {% endif %}
 
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h3 class="h6 mb-0">
@@ -22908,9 +23202,17 @@ Spara
                         <textarea class="question-source d-none"
                                   readonly>{{ question.text }}</textarea>
                         <div class="question-rendered"></div>
+                        {% if question.media %}
+                            <div class="visually-hidden question-media-list">
+                                {% for media in question.media %}
+                                    <span data-media-name="{{ media.name }}" data-media-id="{{ media.id }}"></span>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
 
                         <!-- Elevens svar -->
                         {% set answer = saved_answers.get(question.id) %}
+                        {% set response = responses_by_question.get(question.id) %}
 
                         <div class="mt-4">
 
@@ -22918,17 +23220,20 @@ Spara
                                 Ditt svar
                             </label>
 
-                            {% if question.question_type.name == "TEXT" %}
+                            {% if question.question_type.name != "FILE_UPLOAD" %}
                                 <form
                                     hx-post="{{ url_for(
                                         'student.save_assignment_answer',
                                         assignment_id=assignment.id,
                                         student_id=student.id
                                     ) }}"
-                                    hx-trigger="input changed delay:800ms from:textarea"
+                                    hx-trigger="input changed delay:800ms, change"
                                     hx-target="#save-status-{{ question.id }}"
                                     hx-swap="innerHTML"
                                     hx-sync="this:queue last"
+                                    hx-on::before-request="this.querySelector('.save-state').textContent = 'Sparar...'; this.querySelector('.save-state').className = 'save-state small text-warning mt-2'"
+                                    hx-on::response-error="this.querySelector('.save-state').textContent = 'Kunde inte spara. Försök igen.'; this.querySelector('.save-state').className = 'save-state small text-danger mt-2'"
+                                    hx-on::send-error="this.querySelector('.save-state').textContent = 'Nätverksfel. Försök igen.'; this.querySelector('.save-state').className = 'save-state small text-danger mt-2'"
                                 >
 
                                     <input
@@ -22943,30 +23248,108 @@ Spara
                                         value="{{ csrf_token }}"
                                     >
 
-                                    <textarea
-                                        name="answer"
-                                        class="form-control"
-                                        rows="5"
-                                        placeholder="Skriv ditt svar här..."
-                                        {% if not can_edit %}disabled{% endif %}
-                                    >{{ answer if answer is string else '' }}</textarea>
+                                    {% if question.question_type.name == "TEXT" %}
+                                    <textarea name="answer" class="form-control" rows="5" placeholder="Skriv ditt svar här..." {% if not can_edit %}disabled{% endif %}>{{ answer if answer is string else '' }}</textarea>
+                                    {% elif question.question_type.name == "NUMBER" %}
+                                    <input class="form-control" type="number" step="any" name="answer" value="{{ answer if answer is not none else '' }}" {% if not can_edit %}disabled{% endif %}>
+                                    {% elif question.question_type.name == "DATE" %}
+                                    <input class="form-control" type="date" name="answer" value="{{ answer or '' }}" {% if not can_edit %}disabled{% endif %}>
+                                    {% elif question.question_type.name == "BOOLEAN" %}
+                                    <select class="form-select" name="answer" {% if not can_edit %}disabled{% endif %}>
+                                        <option value="" {% if answer is none %}selected{% endif %}>Välj svar</option>
+                                        <option value="true" {% if answer is sameas true %}selected{% endif %}>Sant</option>
+                                        <option value="false" {% if answer is sameas false %}selected{% endif %}>Falskt</option>
+                                    </select>
+                                    {% elif question.question_type.name == "SLIDER" %}
+                                    {% set slider = (question.expected_answer or {}).get('slider') %}
+                                    {% if slider %}
+                                    {% set minimum = slider['min'] %}
+                                    {% set maximum = slider['max'] %}
+                                    {% set step = slider['step'] %}
+                                    <output id="slider-value-{{ question.id }}">{{ answer if answer is not none else minimum }}</output>
+                                    <input class="form-range" type="range" name="answer"
+                                           min="{{ minimum }}" max="{{ maximum }}" step="{{ step }}"
+                                           value="{{ answer if answer is not none else minimum }}"
+                                           oninput="document.getElementById('slider-value-{{ question.id }}').textContent=this.value"
+                                           {% if not can_edit %}disabled{% endif %}>
+                                    <div class="d-flex justify-content-between small text-muted"><span>{{ minimum }}</span><span>{{ maximum }}</span></div>
+                                    {% else %}<div class="alert alert-warning">Sliderinställningar saknas.</div>{% endif %}
+                                    {% elif question.question_type.name == "SINGLE_CHOICE" %}
+                                        {% for choice in question.choices %}
+                                        <label class="d-block mb-2"><input type="radio" name="answer" value="{{ choice.id }}" {% if answer == choice.id %}checked{% endif %} {% if not can_edit %}disabled{% endif %}> {{ choice.text }}</label>
+                                        {% endfor %}
+                                    {% elif question.question_type.name == "MULTIPLE_CHOICE" %}
+                                        {% for choice in question.choices %}
+                                        <label class="d-block mb-2"><input type="checkbox" name="answer" value="{{ choice.id }}" {% if answer is iterable and answer is not string and choice.id in answer %}checked{% endif %} {% if not can_edit %}disabled{% endif %}> {{ choice.text }}</label>
+                                        {% endfor %}
+                                    {% endif %}
 
                                     <div
                                         id="save-status-{{ question.id }}"
-                                        class="small text-muted mt-2"
+                                        class="save-state small text-muted mt-2"
                                         aria-live="polite"
                                     >
-                                        {% if answer is not none %}
-                                            Tidigare sparat
+                                        {% if response and response.status.name == 'SAVED' %}
+                                            Sparad
+                                        {% elif response and response.status.name == 'SUBMITTED' %}
+                                            Inlämnad
+                                        {% elif response and response.status.name == 'ASSESSED' %}
+                                            Bedömd
                                         {% else %}
-                                            Inget svar sparat ännu
+                                            Ej besvarad
                                         {% endif %}
                                     </div>
 
+                                    {% if question.question_type.name == "TEXT" %}
+                                    <div class="mt-2">
+                                        <button class="btn btn-sm btn-outline-secondary" type="button"
+                                                data-bs-toggle="collapse" data-bs-target="#preview-{{ question.id }}"
+                                                aria-expanded="false" aria-controls="preview-{{ question.id }}">
+                                            Förhandsgranska Markdown / LaTeX
+                                        </button>
+                                        <div class="collapse mt-2" id="preview-{{ question.id }}">
+                                            <div class="border rounded p-3 answer-preview"></div>
+                                        </div>
+                                    </div>
+                                    {% endif %}
                                 </form>
 
+                            {% else %}
+                                <div class="alert alert-info mb-0">
+                                    Den här frågetypen ({{ question.question_type.value }}) behöver ett eget svarsfält.
+                                    Frågan visas ovan, men kan ännu inte besvaras här.
+                                </div>
                             {% endif %}
                         </div>
+                        {% if response %}
+                            <div class="mt-3 border-top pt-3">
+                                <h4 class="h6">Bifogade bilder</h4>
+                                {% for media in response.media %}
+                                    <a href="{{ url_for('student.assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}" target="_blank" rel="noopener">
+                                        <img class="img-thumbnail me-2 mb-2" style="max-width:180px;max-height:140px"
+                                             src="{{ url_for('student.assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}" alt="Bifogad bild {{ loop.index }}">
+                                    </a>
+                                    {% if can_edit %}
+                                        <form method="post" class="d-inline-block me-2 mb-2"
+                                              action="{{ url_for('student.delete_assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}"
+                                              onsubmit="return confirm('Ta bort bildens koppling till svaret?');">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                            <input type="hidden" name="question_id" value="{{ question.id }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger">Ta bort bild</button>
+                                        </form>
+                                    {% endif %}
+                                {% endfor %}
+                                {% if can_edit %}
+                                    <form method="post" enctype="multipart/form-data" action="{{ url_for('student.upload_assignment_image', assignment_id=assignment.id, student_id=student.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <input type="hidden" name="question_id" value="{{ question.id }}">
+                                        <label class="form-label" for="image-{{ question.id }}">Lägg till bild (PNG/JPEG/WebP, högst 25 MB före komprimering)</label>
+                                        <input class="form-control mb-2" type="file" id="image-{{ question.id }}" name="image" accept="image/png,image/jpeg,image/webp" required>
+                                        <button class="btn btn-sm btn-outline-primary" type="submit">Ladda upp bild</button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             {% endfor %}
@@ -22979,129 +23362,110 @@ Spara
     {% endif %}
 
 </div>
+
+
+<script>
+window.mediaMap = window.mediaMap || {};
+document.querySelectorAll('.question-media-list [data-media-name]').forEach(el => {
+  window.mediaMap[el.dataset.mediaName] = Number(el.dataset.mediaId);
+});
+if (typeof setupQuestionFullRender === 'function') setupQuestionFullRender();
+</script>
+
+<script>
+(function () {
+  function renderPreview(form) {
+    const textarea = form.querySelector('textarea[name="answer"]');
+    const target = form.querySelector('.answer-preview');
+    if (!textarea || !target || !window.marked || !window.DOMPurify) return;
+    target.innerHTML = DOMPurify.sanitize(marked.parse(textarea.value || ''));
+    if (window.MathJax && MathJax.typesetPromise) {
+      MathJax.typesetClear && MathJax.typesetClear([target]);
+      MathJax.typesetPromise([target]).catch(console.error);
+    }
+  }
+  document.querySelectorAll('form[hx-post]').forEach(form => {
+    const preview = form.querySelector('.collapse');
+    if (preview) preview.addEventListener('show.bs.collapse', () => renderPreview(form));
+    form.querySelector('textarea[name="answer"]')?.addEventListener('input', () => {
+      if (preview && preview.classList.contains('show')) renderPreview(form);
+    });
+  });
+})();
+</script>
+
+
 {% endblock %}
 
 
 
 ========== FIL: templates/student/dashboard.html ==========
 {% extends "student_base.html" %}
-{% block title %}
-    Uppgifter - Spåren
-{% endblock %}
+{% block title %}Uppgifter - Spåren{% endblock %}
 {% block content %}
+<div class="container-fluid px-3 py-4"><h1 class="h4 mb-3">{{ page_title | default("Uppgifter") }}</h1>
 {% if assignments %}
-    <div class="row g-3">
-        {% for assignment in assignments %}
-            <div class="col-12 col-md-6 col-xl-4">
-                <a
-                    href="{{ url_for('student.assignment', assignment_id=assignment.id, student_id=student.id) }}"    
-                    class="text-decoration-none text-dark"
-                >
-                    <article
-                        class="
-                            card
-                            border-0
-                            shadow-sm
-                            h-100
-                            assignment-card
-                        "
-                    >
-                        <div class="card-body d-flex flex-column">
-                            <!-- Rubrik -->
-                            <div
-                                class="
-                                    d-flex
-                                    justify-content-between
-                                    align-items-start
-                                    gap-3
-                                    mb-3
-                                "
-                            >
-                                <h2 class="h5 mb-0">
-                                    {{ assignment.template.title }}
-                                </h2>
-                                <span class="badge text-bg-success">
-                                    {{ assignment.type.value }}
-                                </span>
-                            </div>
-                            <!-- Beskrivning -->
-                            <div
-                                class="
-                                    text-secondary
-                                    mb-4
-                                    assignment-description
-                                "
-                            >
-                                {% if assignment.template.description %}
-                                    {{ assignment.template.description }}
-                                {% else %}
-                                    Ingen beskrivning.
-                                {% endif %}
-                            </div>
-                            <!-- Footer -->
-                            <div
-                                class="
-                                    mt-auto
-                                    pt-3
-                                    border-top
-                                    d-flex
-                                    justify-content-between
-                                    align-items-end
-                                    gap-3
-                                "
-                            >
-                                <div>
-                                    <div class="small text-secondary">
-                                        Deadline
-                                    </div>
-                                    <div class="fw-semibold">
-                                        {% if assignment.end_time %}
-                                            {{ assignment.end_time.strftime(
-                                                "%Y-%m-%d %H:%M"
-                                            ) }}
-                                        {% else %}
-                                            Ingen deadline
-                                        {% endif %}
-                                    </div>
-                                </div>
-                                <span
-                                    class="
-                                        btn
-                                        btn-sm
-                                        btn-outline-success
-                                    "
-                                >
-                                    Öppna →
-                                </span>
-                            </div>
-                        </div>
-                    </article>
-                </a>
+<div class="row g-3">
+    {% for assignment in assignments %}
+    {% set submitted = assignment.id in submitted_ids %}
+    <div class="col-12 col-md-6 col-xl-4">
+        <article class="card border-0 shadow-sm h-100 assignment-card">
+            <div class="card-body d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+                    <h2 class="h5 mb-0">{{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}</h2>
+                    {% if submitted %}
+                        <span class="badge text-bg-success">Inlämnad</span>
+
+                    {% elif previous | default(false) %}
+                        <span class="badge text-bg-secondary">Ej inlämnad</span>
+
+                    {% elif assignment.type.name == 'PRACTICE' %}
+                        <span class="badge text-bg-info">Övning</span>
+
+                    {% else %}
+                        <span class="badge text-bg-primary">Pågående</span>
+                    {% endif %}
+                </div>
+                {% if assignment.template and assignment.template.description %}
+                    <p class="text-secondary">{{ assignment.template.description }}</p>
+                {% endif %}
+                <div class="small text-muted mt-auto mb-3">
+                    {% if assignment.end_time %}Deadline: {{ assignment.end_time|local_datetime }}{% else %}Ingen deadline{% endif %}
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <a class="btn btn-sm btn-outline-primary"
+                       href="{{ url_for('student.assignment', assignment_id=assignment.id, student_id=student.id) }}">
+                        {{ 'Visa uppgift' if submitted or previous | default(false) else 'Öppna uppgift' }}
+                    </a>
+                    {% if assignment.type.name == 'SUBMISSION' and not teacher_view and not (previous | default(false)) %}
+                        {% if submitted %}
+                            <button class="btn btn-sm btn-success" disabled>Inlämnad</button>
+                        {% else %}
+                            <form method="post"
+                                  action="{{ url_for('student.submit_assignment', assignment_id=assignment.id, student_id=student.id) }}"
+                                  onsubmit="return confirm('Lämna in uppgiften? Svaren låses efteråt.');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <button type="submit" class="btn btn-sm btn-primary">Lämna in</button>
+                            </form>
+                        {% endif %}
+                    {% endif %}
+                </div>
             </div>
-        {% endfor %}
+        </article>
     </div>
+    {% endfor %}
+</div>
 {% else %}
-    <div class="card border-0 shadow-sm">
-        <div class="card-body text-center py-5">
-            <h2 class="h5">
-                Inga aktiva uppgifter
-            </h2>
-            <p class="text-secondary mb-0">
-                Det finns inga uppgifter att arbeta med just nu.
-            </p>
-        </div>
-    </div>
+<div class="alert alert-info">Inga aktuella uppgifter.</div>
 {% endif %}
 {% endblock %}
+</div>
+
 
 
 ========== FIL: templates/student/partials/save_status.html ==========
-<span class="text-success">
-    <i class="bi bi-check-circle-fill me-1"></i>
+<span class="text-success">Sparad {{ saved_at|local_datetime }}</span>
 
-    Senast sparad kl.
-    {{ saved_at|local_datetime }}
-</span>
 
 
 ========== FIL: templates/student/timeline.html ==========
@@ -23280,56 +23644,40 @@ Spara
     <body class="bg-light">
         <nav class="navbar navbar-dark bg-dark">            
             <div class="container-fluid px-3">
-                <a class="navbar-brand" href="{{ url_for('students.manage') }}">
+                <a class="navbar-brand" href="{{ url_for('student.index') if g.user and g.user.type == 'student' else url_for('students.manage') }}">
                     <span class="fw-bold">Spåren</span>
                     <small class="d-block small">leder framåt</small>
                 </a>
-                <div class="desktop-nav">
-                    <a
-                        class="nav-link"
-                        href="{% if teacher_view %}
-                            {{ url_for('student.student_view', student_id=student.id) }}
-                        {% else %}
-                            {{ url_for('student.index') }}
-                        {% endif %}"
-                    >
-                        Uppgifter
-                    </a>
-                    <a
-                        class="nav-link"
-                        href="{{ url_for(
-                            'student.questions',
-                            student_id=student.id
-                        ) }}"
-                    >
-                        Frågor/Svar
-                    </a>
-                    <a class="nav-link" href="">
-                        Gammalt
-                    </a>
-                    <a class="nav-link" href="">
-                        XP
-                    </a>
-                </div>
-                <div class="mobile-nav">
-                    <select class="form-select form-select-sm"
-                            onchange="if (this.value) window.location.href=this.value;">
-                        <option value="{% if teacher_view %}
-                            {{ url_for('student.student_view', student_id=student.id) }}
-                        {% else %}
-                            {{ url_for('student.index') }}
-                        {% endif %}">Uppgifter</option>
-                        <option value="{{ url_for('student.questions', student_id=student.id) }}">Frågor/Svar</option>
-                        <option value="{{ url_for('student.old_assignments', student_id=student.id) }}">Gammalt</option>
-                        <option value="{{ url_for('student.xp', student_id=student.id) }}">XP</option>
-                    </select>
-                </div>
-        </nav>
+                                  {% set sid = student.id if student is defined else (g.user.id if g.user else 0) %}
+                  {% set links = [
+                      ('Uppgifter', url_for('student.student_view', student_id=sid)),
+                      ('Övningar', url_for('student.practice', student_id=sid)),
+                      ('Tidigare uppgifter', url_for('student.old_assignments', student_id=sid)),
+                      ('Frågor & svar', url_for('responses.question_list', student_id=sid)),
+                      ('Mina framsteg', url_for('student.xp', student_id=sid))
+                  ] %}
+                  <div class="desktop-nav">
+                      {% for label, href in links %}
+                          <a class="nav-link" href="{{ href }}">{{ label }}</a>
+                      {% endfor %}
+                  </div>
+                  <div class="mobile-nav">
+                      <label class="visually-hidden" for="studentNavigation">Navigera</label>
+                      <select id="studentNavigation" class="form-select form-select-sm"
+                              onchange="if(this.value) window.location.href=this.value">
+                          <option value="">Meny</option>
+                          {% for label, href in links %}
+                              <option value="{{ href }}">{{ label }}</option>
+                          {% endfor %}
+                      </select>
+                  </div>
+              </div>
+</nav>
         <div class="student-header border-bottom">
             <div class="container-fluid px-3 py-3">
                 <div class="student-greeting">
                     Hej {{ student.name }}, du har
-                    <span class="student-xp">{{ student.total_xp }}</span> XP.
+                    <span class="student-xp">{{ student.point_transactions | sum(attribute="xp") }}</span> XP.
                 </div>
                 {% if badges %}
                     <div class="student-badges mt-2">
@@ -23420,6 +23768,7 @@ Spara
         {% block scripts %}{% endblock %}
     </body>
 </html>
+
 
 
 ========== FIL: templates/students/_login_code.html ==========

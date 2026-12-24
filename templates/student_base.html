@@ -12,56 +12,40 @@
     <body class="bg-light">
         <nav class="navbar navbar-dark bg-dark">            
             <div class="container-fluid px-3">
-                <a class="navbar-brand" href="{{ url_for('students.manage') }}">
+                <a class="navbar-brand" href="{{ url_for('student.index') if g.user and g.user.type == 'student' else url_for('students.manage') }}">
                     <span class="fw-bold">Spåren</span>
                     <small class="d-block small">leder framåt</small>
                 </a>
-                <div class="desktop-nav">
-                    <a
-                        class="nav-link"
-                        href="{% if teacher_view %}
-                            {{ url_for('student.student_view', student_id=student.id) }}
-                        {% else %}
-                            {{ url_for('student.index') }}
-                        {% endif %}"
-                    >
-                        Uppgifter
-                    </a>
-                    <a
-                        class="nav-link"
-                        href="{{ url_for(
-                            'student.questions',
-                            student_id=student.id
-                        ) }}"
-                    >
-                        Frågor/Svar
-                    </a>
-                    <a class="nav-link" href="">
-                        Gammalt
-                    </a>
-                    <a class="nav-link" href="">
-                        XP
-                    </a>
-                </div>
-                <div class="mobile-nav">
-                    <select class="form-select form-select-sm"
-                            onchange="if (this.value) window.location.href=this.value;">
-                        <option value="{% if teacher_view %}
-                            {{ url_for('student.student_view', student_id=student.id) }}
-                        {% else %}
-                            {{ url_for('student.index') }}
-                        {% endif %}">Uppgifter</option>
-                        <option value="{{ url_for('student.questions', student_id=student.id) }}">Frågor/Svar</option>
-                        <option value="{{ url_for('student.old_assignments', student_id=student.id) }}">Gammalt</option>
-                        <option value="{{ url_for('student.xp', student_id=student.id) }}">XP</option>
-                    </select>
-                </div>
-        </nav>
+                                  {% set sid = student.id if student is defined else (g.user.id if g.user else 0) %}
+                  {% set links = [
+                      ('Uppgifter', url_for('student.student_view', student_id=sid)),
+                      ('Övningar', url_for('student.practice', student_id=sid)),
+                      ('Tidigare uppgifter', url_for('student.old_assignments', student_id=sid)),
+                      ('Frågor & svar', url_for('responses.question_list', student_id=sid)),
+                      ('Mina framsteg', url_for('student.xp', student_id=sid))
+                  ] %}
+                  <div class="desktop-nav">
+                      {% for label, href in links %}
+                          <a class="nav-link" href="{{ href }}">{{ label }}</a>
+                      {% endfor %}
+                  </div>
+                  <div class="mobile-nav">
+                      <label class="visually-hidden" for="studentNavigation">Navigera</label>
+                      <select id="studentNavigation" class="form-select form-select-sm"
+                              onchange="if(this.value) window.location.href=this.value">
+                          <option value="">Meny</option>
+                          {% for label, href in links %}
+                              <option value="{{ href }}">{{ label }}</option>
+                          {% endfor %}
+                      </select>
+                  </div>
+              </div>
+</nav>
         <div class="student-header border-bottom">
             <div class="container-fluid px-3 py-3">
                 <div class="student-greeting">
                     Hej {{ student.name }}, du har
-                    <span class="student-xp">{{ student.total_xp }}</span> XP.
+                    <span class="student-xp">{{ student.point_transactions | sum(attribute="xp") }}</span> XP.
                 </div>
                 {% if badges %}
                     <div class="student-badges mt-2">

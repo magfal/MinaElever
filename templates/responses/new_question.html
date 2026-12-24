@@ -1,0 +1,20 @@
+{% extends "student_base.html" %}
+{% block title %}Ställ fråga{% endblock %}
+{% block content %}
+<div class="container py-4" style="max-width:760px">
+<h1 class="h4">Ställ en fråga</h1>
+<p class="text-muted">{{ 'Frågan kopplas automatiskt till den valda delfrågan.' if parent else 'Frågan är fristående.' }}</p>
+<form method="post" action="{{ url_for('responses.question_list', student_id=student.id) }}">
+{% if parent %}<input type="hidden" name="assignment_id" value="{{ assignment_id }}"><input type="hidden" name="parent_response_id" value="{{ parent.id }}">{% endif %}
+<div class="mb-3"><label class="form-label" for="questionText">Din fråga</label><textarea id="questionText" name="text" class="form-control" rows="5" maxlength="20000" required></textarea></div>
+<div class="mb-3"><label class="form-label" for="visibility">Vem ska kunna se frågan?</label>
+<select class="form-select" name="visibility" id="visibility" required>
+<option value="TEACHERS">Bara lärare</option>
+{% if parent %}<option value="ASSIGNMENT" selected>Alla som tilldelats uppgiften</option>{% endif %}
+<option value="GROUP" {% if not parent %}selected{% endif %}>Klassen</option>
+{% for team in teams %}<option value="TEAM:{{ team.id }}">{{ team.name }}</option>{% endfor %}
+</select></div>
+<button class="btn btn-primary" type="submit">Skicka fråga</button>
+<a class="btn btn-outline-secondary" href="{{ url_for('responses.question_list', student_id=student.id) }}">Avbryt</a>
+</form></div>
+{% endblock %}

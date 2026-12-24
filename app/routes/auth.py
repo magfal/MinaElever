@@ -6,6 +6,7 @@ from flask import (
 from sqlalchemy import select, delete
 from app.extensions import db
 from app.models import User, Teacher, Student, RememberToken
+from app.services.utils import utc_now
 from app.services.auth import create_remember_token, redirect_after_login
 from app.services.htmx import toast
 
@@ -49,6 +50,16 @@ def login_post():
         return response
     session.clear()
     session["user_id"] = user.id
+    user.last_seen = utc_now()
+
+    print(
+        f"LOGIN BEFORE COMMIT: "
+        f"user_id={user.id}, "
+        f"type={user.type}, "
+        f"last_seen={user.last_seen}"
+    )
+    
+    db.session.commit()
     session.permanent = True
     remember, token = create_remember_token(user)
     session["remember_token_id"] = remember.id
