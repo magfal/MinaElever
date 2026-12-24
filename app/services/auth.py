@@ -132,8 +132,10 @@ def create_remember_token(user):
         last_used=datetime.now(timezone.utc),
         expires_at=datetime.now(timezone.utc) + timedelta(days=180),
         ip_address=request.remote_addr,
-        device=request.headers.get("User-Agent")
+        user_agent=request.headers.get("User-Agent", "")[:300]
     )
     db.session.add(remember)
     db.session.commit()
     return remember, token
+
+

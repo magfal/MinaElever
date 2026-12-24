@@ -335,6 +335,19 @@
                                     class="form-control"
                                     x-model="numberAnswer">
                             </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label" for="numberToleranceMode">Bedömning</label>
+                                <select class="form-select" id="numberToleranceMode" name="number_tolerance_mode">
+                                    <option value="exact" {% if not question or not question.expected_answer or (question.expected_answer.get('tolerance') or {}).get('type', 'exact') == 'exact' %}selected{% endif %}>Exakt svar</option>
+                                    <option value="percent" {% if question and question.expected_answer and (question.expected_answer.get('tolerance') or {}).get('type') == 'percent' %}selected{% endif %}>Procentuell tolerans</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <label class="form-label" for="numberTolerancePercent">Tolerans (%)</label>
+                                <input type="number" class="form-control" id="numberTolerancePercent"
+                                       name="number_tolerance_percent" min="0" max="100" step="any"
+                                       value="{{ (question.expected_answer.get('tolerance') or {}).get('value', 0) if question and question.expected_answer else 0 }}">
+                            </div>
                         </div>
                     </template>
 
@@ -588,3 +601,5 @@
     {{ question_data | tojson }}
 </script>
 {% endblock %}
+
+

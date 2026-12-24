@@ -63,7 +63,7 @@ def save_image(file, subfolder="questions"):
     if image.mode not in ("RGB", "RGBA"):
         image = image.convert("RGB")
 
-    max_size = 1600
+    max_size = 2000
     image.thumbnail((max_size, max_size), Image.Resampling.LANCZOS)
 
     upload_dir = Path(current_app.config["UPLOAD_FOLDER"]) / subfolder
@@ -73,7 +73,7 @@ def save_image(file, subfolder="questions"):
     storage_name = f"{uuid.uuid4().hex}.webp"
     filepath = upload_dir / storage_name
 
-    image.save(filepath, "WEBP", quality=82, method=6)
+    image.save(filepath, "WEBP", quality=75, method=6)
 
     return {
         "name": original_name,

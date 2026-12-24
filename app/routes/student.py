@@ -3,16 +3,16 @@ from flask import Blueprint
 from flask import (
     Blueprint, 
     render_template, redirect, url_for, abort, jsonify,
-    request, session, g)
+    request, session, g, send_file)
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import SQLAlchemyError
 from app.extensions import db
 from app.models import (
     Question, Assignment, Response, Teacher, Student,
-    ResponseType, QuestionType, QuestionTemplateLink, ResponseStatus
+    ResponseType, QuestionType, QuestionTemplateLink, ResponseStatus, Media, MediaType, PointSetting, PointTransaction, PointType, AssignmentType
     )
-from app.services.utils import utc_now
+from app.services.utils import utc_now, save_image
 
 student_bp = Blueprint("student", __name__, url_prefix="/student")
 
@@ -77,7 +77,9 @@ def get_active_assignments(student_id):
             Response.type == ResponseType.ASSIGNMENT,
             Response.status.in_([
                 ResponseStatus.PREPARED,
-                ResponseStatus.SAVED
+                ResponseStatus.SAVED,
+                ResponseStatus.SUBMITTED,
+                ResponseStatus.ASSESSED
             ]),
             (
                 Assignment.start_time.is_(None)
@@ -191,11 +193,24 @@ def student_view(student_id):
     student = get_student(student_id)
     teacher_view = isinstance(g.user, Teacher)
     assignments = get_active_assignments(student.id)
+    # En inlämning räknas som klar först när samtliga frågesvar är inlämnade.
+    submitted_ids = set()
+    for item in assignments:
+        if item.type == AssignmentType.SUBMISSION:
+            statuses = db.session.scalars(select(Response.status).where(
+                Response.student_id == student.id,
+                Response.assignment_id == item.id,
+                Response.type == ResponseType.ASSIGNMENT
+            )).all()
+            if statuses and all(status in (ResponseStatus.SUBMITTED, ResponseStatus.ASSESSED) for status in statuses):
+                submitted_ids.add(item.id)
     return render_template(
         "student/dashboard.html",
         student=student,
         assignments=assignments,
-        teacher_view=teacher_view
+        submitted_ids=submitted_ids,
+        teacher_view=teacher_view,
+        csrf_token=get_autosave_csrf_token()
     )
 
 @student_bp.route("/questions/<int:student_id>")
@@ -373,27 +388,53 @@ def save_assignment_answer(assignment_id, student_id):
     )
     if question_id is None:
         abort(400)
-    answer = request.form.get("answer", "")
-    # Begränsa svarslängden
-    if len(answer) > 20000:
+    raw_answer = request.form.get("answer", "")
+    if len(raw_answer) > 20000:
         return "Svaret är för långt.", 400
     # 7. Kontrollera att frågan tillhör uppgiften
-    question = db.session.scalar(
-        select(Question)
-        .join(
-            QuestionTemplateLink,
-            QuestionTemplateLink.question_id == Question.id
+    if assignment.template_id is not None:
+        question = db.session.scalar(
+            select(Question)
+            .join(QuestionTemplateLink, QuestionTemplateLink.question_id == Question.id)
+            .where(
+                Question.id == question_id,
+                QuestionTemplateLink.template_id == assignment.template_id
+            )
         )
-        .where(
-            Question.id == question_id,
-            QuestionTemplateLink.template_id == assignment.template_id
-        )
-    )
+    elif assignment.question_id == question_id:
+        question = db.session.get(Question, question_id)
+    else:
+        question = None
     if question is None:
         abort(404)
-    # Denna första version hanterar textfrågor
-    if question.question_type.name != "TEXT":
-        return "Frågetypen stöds inte ännu.", 400
+    # Normalisera inkommande formulärvärde till rätt JSON-typ.
+    kind = question.question_type
+    try:
+        if kind == QuestionType.TEXT:
+            answer = raw_answer
+        elif kind in (QuestionType.NUMBER, QuestionType.SLIDER):
+            import math
+            answer = None if raw_answer == "" else float(raw_answer.replace(",", "."))
+            if answer is not None and not math.isfinite(answer):
+                return "Ogiltigt tal.", 400
+        elif kind == QuestionType.BOOLEAN:
+            answer = None if raw_answer == "" else raw_answer == "true"
+            if raw_answer not in ("", "true", "false"):
+                return "Ogiltigt val.", 400
+        elif kind == QuestionType.DATE:
+            answer = raw_answer or None
+        elif kind == QuestionType.SINGLE_CHOICE:
+            answer = int(raw_answer) if raw_answer else None
+        elif kind == QuestionType.MULTIPLE_CHOICE:
+            answer = [int(value) for value in request.form.getlist("answer")]
+        elif kind == QuestionType.FILE_UPLOAD:
+            return "Använd bilduppladdningen för den här frågan.", 400
+        else:
+            return "Frågetypen stöds inte.", 400
+    except ValueError:
+        return "Ogiltigt svarsvärde.", 400
+    if not validate_answer(question, answer):
+        return "Svaret passar inte frågetypen.", 400
     # 8. Hämta befintligt svar
     response = db.session.scalar(
         select(Response)
@@ -426,3 +467,183 @@ def save_assignment_answer(assignment_id, student_id):
         "student/partials/save_status.html",
         saved_at=now
     )
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/image")
+def upload_assignment_image(assignment_id, student_id):
+    if not validate_autosave_csrf():
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    responses = db.session.scalars(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT
+    )).all()
+    if not can_edit_assignment(student, assignment, responses):
+        abort(403)
+    question_id = request.form.get("question_id", type=int)
+    response = next((item for item in responses if item.question_id == question_id), None)
+    if response is None:
+        abort(404)
+    if len(response.media) >= 4:
+        return "Högst fyra bilder per svar.", 400
+    file = request.files.get("image")
+    if file is None or not file.filename:
+        return "Välj en bild.", 400
+    if file.mimetype not in ("image/png", "image/jpeg", "image/webp"):
+        return "Endast PNG, JPEG och WebP stöds.", 400
+    file.stream.seek(0, 2)
+    size = file.stream.tell()
+    file.stream.seek(0)
+    if size > 25 * 1024 * 1024:
+        return "Originalbilden får vara högst 25 MB.", 400
+    try:
+        metadata = save_image(file, subfolder="student_answers")
+    except (ValueError, OSError) as exc:
+        return str(exc), 400
+    if metadata is None:
+        return "Ingen bild kunde sparas.", 400
+    media = Media(**metadata, media_type=MediaType.IMAGE)
+    response.media.append(media)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        from pathlib import Path
+        Path(metadata["filepath"]).unlink(missing_ok=True)
+        return "Bilden kunde inte registreras.", 500
+    return redirect(url_for("student.assignment", assignment_id=assignment_id, student_id=student_id) + "#question-" + str(question_id), code=303)
+
+
+@student_bp.get("/assignment/<int:assignment_id>/<int:student_id>/image/<int:media_id>")
+def assignment_image(assignment_id, student_id, media_id):
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    response = db.session.scalar(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT,
+        Response.media.any(Media.id == media_id)
+    ))
+    if response is None:
+        abort(404)
+    media = db.session.get(Media, media_id)
+    if media is None or media.media_type != MediaType.IMAGE:
+        abort(404)
+    return send_file(media.filepath, mimetype=media.mime_type)
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/image/<int:media_id>/delete")
+def delete_assignment_image(assignment_id, student_id, media_id):
+    if not validate_autosave_csrf():
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if isinstance(g.user, Teacher) and assignment.author_id != g.user.id:
+        abort(403)
+    responses = db.session.scalars(select(Response).where(
+        Response.student_id == student.id,
+        Response.assignment_id == assignment_id,
+        Response.type == ResponseType.ASSIGNMENT
+    )).all()
+    if not can_edit_assignment(student, assignment, responses):
+        abort(403)
+    question_id = request.form.get("question_id", type=int)
+    response = next((item for item in responses if item.question_id == question_id), None)
+    if response is None:
+        abort(404)
+    media = next((item for item in response.media if item.id == media_id), None)
+    if media is None:
+        abort(404)
+    response.media.remove(media)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        return "Kunde inte ta bort bilagan.", 500
+    # Ta endast bort kopplingen. En Media-post kan återanvändas;
+    # fysisk rensning görs separat när inga referenser återstår.
+    return redirect(url_for("student.assignment", assignment_id=assignment_id, student_id=student_id) + "#question-" + str(question_id), code=303)
+
+
+@student_bp.post("/assignment/<int:assignment_id>/<int:student_id>/submit")
+def submit_assignment(assignment_id, student_id):
+    """Lås elevens svar och registrera automatiskt förtjänade XP."""
+    if not validate_autosave_csrf():
+        abort(403)
+    if not isinstance(g.user, Student) or g.user.id != student_id:
+        abort(403)
+    student = get_student(student_id)
+    assignment = db.session.get(Assignment, assignment_id)
+    if assignment is None:
+        abort(404)
+    if assignment.type != AssignmentType.SUBMISSION:
+        abort(400, description="Övningar lämnas inte in här.")
+
+    from app.services.auto_grading import grade_answer
+    from sqlalchemy.orm import selectinload
+    from sqlalchemy import func
+    from app.services.utils import utc_now
+
+    try:
+        # SQLite kan serialisera skrivningar; FOR UPDATE ger radlås där databasen stöder det.
+        responses = db.session.scalars(
+            select(Response)
+            .options(selectinload(Response.question).selectinload(Question.choices))
+            .where(
+                Response.student_id == student.id,
+                Response.assignment_id == assignment.id,
+                Response.type == ResponseType.ASSIGNMENT
+            ).with_for_update()
+        ).all()
+        if not responses:
+            abort(404)
+        if all(r.status == ResponseStatus.SUBMITTED for r in responses):
+            from flask import flash
+            flash("Uppgiften är redan inlämnad.", "info")
+            return redirect(url_for("student.student_view", student_id=student.id), code=303)
+        if not all(r.status in (ResponseStatus.PREPARED, ResponseStatus.SAVED) for r in responses):
+            abort(409, description="Uppgiften har redan behandlats.")
+
+        setting = db.session.scalar(select(PointSetting).where(PointSetting.point_type == PointType.CORRECT_ANSWER))
+        if setting is None:
+            abort(503, description="Spelregeln för rätt svar saknas.")
+        now = utc_now()
+        for response in responses:
+            if grade_answer(response.question, response.answer) is True:
+                already = db.session.scalar(
+                    select(PointTransaction.id)
+                    .join(PointTransaction.point_setting)
+                    .where(PointTransaction.response_id == response.id,
+                           PointSetting.point_type == PointType.CORRECT_ANSWER)
+                    .limit(1)
+                )
+                if already is None:
+                    db.session.add(PointTransaction(
+                        student_id=student.id,
+                        response=response,
+                        point_setting=setting,
+                        xp=setting.xp,
+                        earned_at=now
+                    ))
+            response.status = ResponseStatus.SUBMITTED
+            response.submitted_at = now
+            response.last_activity_at = now
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    from flask import flash
+    flash("Uppgiften har lämnats in. Eventuella XP har registrerats!", "success")
+    return redirect(url_for("student.student_view", student_id=student.id), code=303)

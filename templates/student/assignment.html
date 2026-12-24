@@ -1,7 +1,7 @@
 {% extends "student_base.html" %}
 
 {% block title %}
-    {{ assignment.label or assignment.template.title }}
+    {{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}
 {% endblock %}
 
 {% block content %}
@@ -14,10 +14,10 @@
                 <i class="bi bi-arrow-left"></i> Tillbaka till översikten
             </a>
             <h1 class="h3 mt-2 mb-1">
-                {{ assignment.label or assignment.template.title }}
+                {{ assignment.label or (assignment.template.title if assignment.template else 'Uppgift') }}
             </h1>
 
-            {% if assignment.template.description %}
+            {% if assignment.template and assignment.template.description %}
                 <p class="text-muted mb-0">
                     {{ assignment.template.description }}
                 </p>
@@ -56,8 +56,8 @@
                                 Pågående
                             </span>
                         {% else %}
-                            <span class="badge text-bg-success">
-                                Inlämnad
+                            <span class="badge text-bg-secondary">
+                                Ej redigerbar
                             </span>
                         {% endif %}
                     </div>
@@ -65,6 +65,21 @@
             </div>
         </div>
     </div>
+
+    {% if assignment.type.name == 'SUBMISSION' %}
+        {% if can_edit and not teacher_view %}
+            <form method="post"
+                  action="{{ url_for('student.submit_assignment', assignment_id=assignment.id, student_id=student.id) }}"
+                  onsubmit="return confirm('Lämna in uppgiften? Svaren låses och kan inte ändras efteråt.');"
+                  class="mb-4">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-primary">Lämna in uppgift</button>
+                <div class="small text-muted mt-1">Kontrollera att autosparningen är klar innan du lämnar in.</div>
+            </form>
+        {% elif not can_edit %}
+            <div class="alert alert-secondary">Uppgiften är inte redigerbar. Om den är inlämnad är svaren låsta.</div>
+        {% endif %}
+    {% endif %}
 
     <!-- Frågor -->
     {% if questions %}
@@ -77,7 +92,7 @@
 
         <div class="d-flex flex-column gap-3">
             {% for question in questions %}
-                <div class="card question-cell">
+                <div class="card question-cell" id="question-{{ question.id }}">
                     <div class="card-body">
 
                         <div class="d-flex justify-content-between align-items-center mb-3">
@@ -96,9 +111,17 @@
                         <textarea class="question-source d-none"
                                   readonly>{{ question.text }}</textarea>
                         <div class="question-rendered"></div>
+                        {% if question.media %}
+                            <div class="visually-hidden question-media-list">
+                                {% for media in question.media %}
+                                    <span data-media-name="{{ media.name }}" data-media-id="{{ media.id }}"></span>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
 
                         <!-- Elevens svar -->
                         {% set answer = saved_answers.get(question.id) %}
+                        {% set response = responses_by_question.get(question.id) %}
 
                         <div class="mt-4">
 
@@ -106,17 +129,20 @@
                                 Ditt svar
                             </label>
 
-                            {% if question.question_type.name == "TEXT" %}
+                            {% if question.question_type.name != "FILE_UPLOAD" %}
                                 <form
                                     hx-post="{{ url_for(
                                         'student.save_assignment_answer',
                                         assignment_id=assignment.id,
                                         student_id=student.id
                                     ) }}"
-                                    hx-trigger="input changed delay:800ms from:textarea"
+                                    hx-trigger="input changed delay:800ms, change"
                                     hx-target="#save-status-{{ question.id }}"
                                     hx-swap="innerHTML"
                                     hx-sync="this:queue last"
+                                    hx-on::before-request="this.querySelector('.save-state').textContent = 'Sparar...'; this.querySelector('.save-state').className = 'save-state small text-warning mt-2'"
+                                    hx-on::response-error="this.querySelector('.save-state').textContent = 'Kunde inte spara. Försök igen.'; this.querySelector('.save-state').className = 'save-state small text-danger mt-2'"
+                                    hx-on::send-error="this.querySelector('.save-state').textContent = 'Nätverksfel. Försök igen.'; this.querySelector('.save-state').className = 'save-state small text-danger mt-2'"
                                 >
 
                                     <input
@@ -131,30 +157,108 @@
                                         value="{{ csrf_token }}"
                                     >
 
-                                    <textarea
-                                        name="answer"
-                                        class="form-control"
-                                        rows="5"
-                                        placeholder="Skriv ditt svar här..."
-                                        {% if not can_edit %}disabled{% endif %}
-                                    >{{ answer if answer is string else '' }}</textarea>
+                                    {% if question.question_type.name == "TEXT" %}
+                                    <textarea name="answer" class="form-control" rows="5" placeholder="Skriv ditt svar här..." {% if not can_edit %}disabled{% endif %}>{{ answer if answer is string else '' }}</textarea>
+                                    {% elif question.question_type.name == "NUMBER" %}
+                                    <input class="form-control" type="number" step="any" name="answer" value="{{ answer if answer is not none else '' }}" {% if not can_edit %}disabled{% endif %}>
+                                    {% elif question.question_type.name == "DATE" %}
+                                    <input class="form-control" type="date" name="answer" value="{{ answer or '' }}" {% if not can_edit %}disabled{% endif %}>
+                                    {% elif question.question_type.name == "BOOLEAN" %}
+                                    <select class="form-select" name="answer" {% if not can_edit %}disabled{% endif %}>
+                                        <option value="" {% if answer is none %}selected{% endif %}>Välj svar</option>
+                                        <option value="true" {% if answer is sameas true %}selected{% endif %}>Sant</option>
+                                        <option value="false" {% if answer is sameas false %}selected{% endif %}>Falskt</option>
+                                    </select>
+                                    {% elif question.question_type.name == "SLIDER" %}
+                                    {% set slider = (question.expected_answer or {}).get('slider') %}
+                                    {% if slider %}
+                                    {% set minimum = slider['min'] %}
+                                    {% set maximum = slider['max'] %}
+                                    {% set step = slider['step'] %}
+                                    <output id="slider-value-{{ question.id }}">{{ answer if answer is not none else minimum }}</output>
+                                    <input class="form-range" type="range" name="answer"
+                                           min="{{ minimum }}" max="{{ maximum }}" step="{{ step }}"
+                                           value="{{ answer if answer is not none else minimum }}"
+                                           oninput="document.getElementById('slider-value-{{ question.id }}').textContent=this.value"
+                                           {% if not can_edit %}disabled{% endif %}>
+                                    <div class="d-flex justify-content-between small text-muted"><span>{{ minimum }}</span><span>{{ maximum }}</span></div>
+                                    {% else %}<div class="alert alert-warning">Sliderinställningar saknas.</div>{% endif %}
+                                    {% elif question.question_type.name == "SINGLE_CHOICE" %}
+                                        {% for choice in question.choices %}
+                                        <label class="d-block mb-2"><input type="radio" name="answer" value="{{ choice.id }}" {% if answer == choice.id %}checked{% endif %} {% if not can_edit %}disabled{% endif %}> {{ choice.text }}</label>
+                                        {% endfor %}
+                                    {% elif question.question_type.name == "MULTIPLE_CHOICE" %}
+                                        {% for choice in question.choices %}
+                                        <label class="d-block mb-2"><input type="checkbox" name="answer" value="{{ choice.id }}" {% if answer is iterable and answer is not string and choice.id in answer %}checked{% endif %} {% if not can_edit %}disabled{% endif %}> {{ choice.text }}</label>
+                                        {% endfor %}
+                                    {% endif %}
 
                                     <div
                                         id="save-status-{{ question.id }}"
-                                        class="small text-muted mt-2"
+                                        class="save-state small text-muted mt-2"
                                         aria-live="polite"
                                     >
-                                        {% if answer is not none %}
-                                            Tidigare sparat
+                                        {% if response and response.status.name == 'SAVED' %}
+                                            Sparad
+                                        {% elif response and response.status.name == 'SUBMITTED' %}
+                                            Inlämnad
+                                        {% elif response and response.status.name == 'ASSESSED' %}
+                                            Bedömd
                                         {% else %}
-                                            Inget svar sparat ännu
+                                            Ej besvarad
                                         {% endif %}
                                     </div>
 
+                                    {% if question.question_type.name == "TEXT" %}
+                                    <div class="mt-2">
+                                        <button class="btn btn-sm btn-outline-secondary" type="button"
+                                                data-bs-toggle="collapse" data-bs-target="#preview-{{ question.id }}"
+                                                aria-expanded="false" aria-controls="preview-{{ question.id }}">
+                                            Förhandsgranska Markdown / LaTeX
+                                        </button>
+                                        <div class="collapse mt-2" id="preview-{{ question.id }}">
+                                            <div class="border rounded p-3 answer-preview"></div>
+                                        </div>
+                                    </div>
+                                    {% endif %}
                                 </form>
 
+                            {% else %}
+                                <div class="alert alert-info mb-0">
+                                    Den här frågetypen ({{ question.question_type.value }}) behöver ett eget svarsfält.
+                                    Frågan visas ovan, men kan ännu inte besvaras här.
+                                </div>
                             {% endif %}
                         </div>
+                        {% if response %}
+                            <div class="mt-3 border-top pt-3">
+                                <h4 class="h6">Bifogade bilder</h4>
+                                {% for media in response.media %}
+                                    <a href="{{ url_for('student.assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}" target="_blank" rel="noopener">
+                                        <img class="img-thumbnail me-2 mb-2" style="max-width:180px;max-height:140px"
+                                             src="{{ url_for('student.assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}" alt="Bifogad bild {{ loop.index }}">
+                                    </a>
+                                    {% if can_edit %}
+                                        <form method="post" class="d-inline-block me-2 mb-2"
+                                              action="{{ url_for('student.delete_assignment_image', assignment_id=assignment.id, student_id=student.id, media_id=media.id) }}"
+                                              onsubmit="return confirm('Ta bort bildens koppling till svaret?');">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                            <input type="hidden" name="question_id" value="{{ question.id }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger">Ta bort bild</button>
+                                        </form>
+                                    {% endif %}
+                                {% endfor %}
+                                {% if can_edit %}
+                                    <form method="post" enctype="multipart/form-data" action="{{ url_for('student.upload_assignment_image', assignment_id=assignment.id, student_id=student.id) }}">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <input type="hidden" name="question_id" value="{{ question.id }}">
+                                        <label class="form-label" for="image-{{ question.id }}">Lägg till bild (PNG/JPEG/WebP, högst 25 MB före komprimering)</label>
+                                        <input class="form-control mb-2" type="file" id="image-{{ question.id }}" name="image" accept="image/png,image/jpeg,image/webp" required>
+                                        <button class="btn btn-sm btn-outline-primary" type="submit">Ladda upp bild</button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        {% endif %}
                     </div>
                 </div>
             {% endfor %}
@@ -167,4 +271,37 @@
     {% endif %}
 
 </div>
+
+
+<script>
+window.mediaMap = window.mediaMap || {};
+document.querySelectorAll('.question-media-list [data-media-name]').forEach(el => {
+  window.mediaMap[el.dataset.mediaName] = Number(el.dataset.mediaId);
+});
+if (typeof setupQuestionFullRender === 'function') setupQuestionFullRender();
+</script>
+
+<script>
+(function () {
+  function renderPreview(form) {
+    const textarea = form.querySelector('textarea[name="answer"]');
+    const target = form.querySelector('.answer-preview');
+    if (!textarea || !target || !window.marked || !window.DOMPurify) return;
+    target.innerHTML = DOMPurify.sanitize(marked.parse(textarea.value || ''));
+    if (window.MathJax && MathJax.typesetPromise) {
+      MathJax.typesetClear && MathJax.typesetClear([target]);
+      MathJax.typesetPromise([target]).catch(console.error);
+    }
+  }
+  document.querySelectorAll('form[hx-post]').forEach(form => {
+    const preview = form.querySelector('.collapse');
+    if (preview) preview.addEventListener('show.bs.collapse', () => renderPreview(form));
+    form.querySelector('textarea[name="answer"]')?.addEventListener('input', () => {
+      if (preview && preview.classList.contains('show')) renderPreview(form);
+    });
+  });
+})();
+</script>
+
+
 {% endblock %}

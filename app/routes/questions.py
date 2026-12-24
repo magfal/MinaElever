@@ -105,21 +105,27 @@ def populate_question_answer(question):
     # NUMBER
     # --------------------------------
     elif question_type == QuestionType.NUMBER:
-        value = request.form.get(
-            "correct_number",
-            ""
-        ).strip()
-        if value:
-            try:
-                question.expected_answer = {
-                    "answer": float(value)
-                }
-            except ValueError:
-                raise ValueError(
-                    "Rätt svar måste vara ett tal."
-                )
-        else:
-            question.expected_answer = None
+        value = request.form.get("correct_number", "").strip()
+        mode = request.form.get("number_tolerance_mode", "exact")
+        tolerance_text = request.form.get("number_tolerance_percent", "0").strip() or "0"
+        if mode not in ("exact", "percent"):
+            raise ValueError("Ogiltigt toleransläge.")
+        try:
+            from math import isfinite
+            correct = float(value) if value else None
+            tolerance = float(tolerance_text) if mode == "percent" else 0.0
+            if (correct is not None and not isfinite(correct)) or not isfinite(tolerance):
+                raise ValueError
+            if tolerance < 0 or tolerance > 100:
+                raise ValueError
+            if mode == "percent" and correct == 0:
+                raise ValueError("Procentuell tolerans kan inte användas med facit 0.")
+        except ValueError:
+            raise ValueError("Ange ett giltigt tal och tolerans mellan 0 och 100 procent.")
+        question.expected_answer = ({
+            "answer": correct,
+            "tolerance": {"type": mode, "value": tolerance},
+        } if correct is not None else None)
     # --------------------------------
     # BOOLEAN
     # --------------------------------
